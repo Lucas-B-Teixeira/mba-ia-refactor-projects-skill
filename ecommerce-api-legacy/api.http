@@ -1,4 +1,5 @@
 @baseUrl = http://localhost:3000
+@adminKey = troque-por-uma-chave-forte
 
 ### Checkout - sucesso
 POST {{baseUrl}}/api/checkout
@@ -24,8 +25,10 @@ Content-Type: application/json
   "card": "5111222233334444"
 }
 
-### Relatório financeiro administrativo
+### Relatório financeiro administrativo (exige ADMIN_API_KEY no servidor)
 GET {{baseUrl}}/api/admin/financial-report
+X-Admin-Key: {{adminKey}}
 
-### Deletar usuário
+### Deletar usuário (exige ADMIN_API_KEY no servidor)
 DELETE {{baseUrl}}/api/users/1
+X-Admin-Key: {{adminKey}}
