@@ -1,0 +1,35 @@
+STATUS_PENDING = 'pending'
+STATUS_IN_PROGRESS = 'in_progress'
+STATUS_DONE = 'done'
+STATUS_CANCELLED = 'cancelled'
+VALID_STATUSES = (STATUS_PENDING, STATUS_IN_PROGRESS, STATUS_DONE, STATUS_CANCELLED)
+DEFAULT_STATUS = STATUS_PENDING
+FINISHED_STATUSES = (STATUS_DONE, STATUS_CANCELLED)
+
+MIN_PRIORITY = 1
+MAX_PRIORITY = 5
+DEFAULT_PRIORITY = 3
+HIGH_PRIORITY_MAX = 2
+PRIORITY_LABELS = {
+    1: 'critical',
+    2: 'high',
+    3: 'medium',
+    4: 'low',
+    5: 'minimal',
+}
+
+MIN_TITLE_LENGTH = 3
+MAX_TITLE_LENGTH = 200
+
+VALID_ROLES = ('user', 'admin', 'manager')
+DEFAULT_ROLE = 'user'
+MIN_PASSWORD_LENGTH = 4
+EMAIL_PATTERN = r'^[a-zA-Z0-9+_.-]+@[a-zA-Z0-9.-]+$'
+
+DEFAULT_CATEGORY_COLOR = '#000000'
+
+DATE_FORMAT = '%Y-%m-%d'
+RECENT_ACTIVITY_DAYS = 7
+
+ADMIN_KEY_HEADER = 'X-Admin-Key'
+ADMIN_REQUIRED_MESSAGE = 'Acesso administrativo desabilitado ou chave inválida'
