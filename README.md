@@ -193,27 +193,27 @@ utils/helpers.py            routes/              (task, user, category, report, 
 | Item | P1 | P2 | P3 |
 |---|---|---|---|
 | **Fase 1** | | | |
-| Linguagem detectada | [x] | [x] | [x] |
-| Framework detectado | [x] | [x] | [x] |
-| Domínio identificado | [x] | [x] | [x] |
-| Número de arquivos analisados | [x] | [x] | [x] |
+| Linguagem detectada corretamente | [x] | [x] | [x] |
+| Framework detectado corretamente | [x] | [x] | [x] |
+| Domínio da aplicação descrito corretamente | [x] | [x] | [x] |
+| Número de arquivos analisados condiz com a realidade | [x] | [x] | [x] |
 | **Fase 2** | | | |
-| Relatório segue o template | [x] | [x] | [x] |
-| Cada finding com arquivo e linhas exatos | [x] | [x] | [x] |
-| Ordenado por severidade (CRITICAL até LOW) | [x] | [x] | [x] |
-| Mínimo de 5 findings | [x] | [x] | [x] |
-| Detecção de APIs deprecated | [x] | [x] | [x] |
+| Relatório segue o template definido nos arquivos de referência | [x] | [x] | [x] |
+| Cada finding tem arquivo e linhas exatos | [x] | [x] | [x] |
+| Findings ordenados por severidade (CRITICAL → LOW) | [x] | [x] | [x] |
+| Mínimo de 5 findings identificados | [x] | [x] | [x] |
+| Detecção de APIs deprecated incluída (se aplicável) | [x] | [x] | [x] |
 | Skill pausa e pede confirmação antes da Fase 3 | [x] | [x] | [x] |
 | **Fase 3** | | | |
-| Estrutura de diretórios MVC | [x] | [x] | [x] |
-| Configuração extraída para módulo de config | [x] | [x] | [x] |
-| Models com a camada de dados | [x] | [x] | [x] |
-| Views/Routes separadas | [x] | [x] | [x] |
-| Controllers orquestram o fluxo | [x] | [x] | [x] |
-| Tratamento de erro centralizado | [x] | [x] | [x] |
+| Estrutura de diretórios segue padrão MVC | [x] | [x] | [x] |
+| Configuração extraída para módulo de config (sem hardcoded) | [x] | [x] | [x] |
+| Models criados para abstrair dados | [x] | [x] | [x] |
+| Views/Routes separadas para visualização ou roteamento | [x] | [x] | [x] |
+| Controllers concentram o fluxo da aplicação | [x] | [x] | [x] |
+| Error handling centralizado | [x] | [x] | [x] |
 | Entry point claro | [x] | [x] | [x] |
 | Aplicação inicia sem erros | [x] | [x] | [x] |
-| Endpoints originais respondem | [x] | [x] | [x] |
+| Endpoints originais respondem corretamente | [x] | [x] | [x] |
 
 Como cada item foi conferido:
 
