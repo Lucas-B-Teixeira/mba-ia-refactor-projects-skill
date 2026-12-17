@@ -1,20 +1,28 @@
-from datetime import timedelta
-
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from config.constants import DEFAULT_PRIORITY, DEFAULT_STATUS, FINISHED_STATUSES, STATUS_DONE
+from config.constants import (
+    DEFAULT_PRIORITY,
+    DEFAULT_TASK_STATUS,
+    TAGS_SEPARATOR,
+    TASK_CLOSED_STATUSES,
+    TASK_STATUS_DONE,
+)
 from database import commit_or_raise, db
-from utils.clock import utcnow
+from utils.dates import utcnow
 
 
 class Task(db.Model):
     __tablename__ = 'tasks'
 
+    CREATE_ERROR = 'Erro ao criar task'
+    UPDATE_ERROR = 'Erro ao atualizar'
+    DELETE_ERROR = 'Erro ao deletar'
+
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, nullable=True)
-    status = db.Column(db.String(50), default=DEFAULT_STATUS)
+    status = db.Column(db.String(50), default=DEFAULT_TASK_STATUS)
     priority = db.Column(db.Integer, default=DEFAULT_PRIORITY)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=True)
@@ -23,11 +31,16 @@ class Task(db.Model):
     due_date = db.Column(db.DateTime, nullable=True)
     tags = db.Column(db.String(500), nullable=True)
 
-    user = db.relationship('User', back_populates='tasks')
-    category = db.relationship('Category', back_populates='tasks')
+    user = db.relationship('User', backref='tasks')
+    category = db.relationship('Category', backref='tasks')
 
-    # ---- serialização e regras da entidade
+    # --- regras da entidade
+    def is_overdue(self, now=None):
+        if not self.due_date or self.status in TASK_CLOSED_STATUSES:
+            return False
+        return self.due_date < (now or utcnow())
 
+    # --- serialização
     def to_dict(self, with_overdue=False):
         data = {
             'id': self.id,
@@ -40,13 +53,21 @@ class Task(db.Model):
             'created_at': str(self.created_at),
             'updated_at': str(self.updated_at),
             'due_date': str(self.due_date) if self.due_date else None,
-            'tags': self.tags.split(',') if self.tags else [],
+            'tags': self.tags.split(TAGS_SEPARATOR) if self.tags else [],
         }
         if with_overdue:
             data['overdue'] = self.is_overdue()
         return data
 
+    def to_listing_dict(self):
+        """Task com atraso e nomes do usuário e da categoria (exige relações já carregadas)."""
+        data = self.to_dict(with_overdue=True)
+        data['user_name'] = self.user.name if self.user else None
+        data['category_name'] = self.category.name if self.category else None
+        return data
+
     def to_summary_dict(self):
+        """Visão resumida usada na listagem de tasks de um usuário."""
         return {
             'id': self.id,
             'title': self.title,
@@ -58,130 +79,99 @@ class Task(db.Model):
             'overdue': self.is_overdue(),
         }
 
-    def is_overdue(self):
-        return bool(
-            self.due_date
-            and self.due_date < utcnow()
-            and self.status not in FINISHED_STATUSES
-        )
-
-    # ---- consultas
-
+    # --- consultas
     @classmethod
     def get(cls, task_id):
         return db.session.get(cls, task_id)
 
     @classmethod
     def list_with_relations(cls):
-        stmt = (
+        statement = (
             select(cls)
             .options(joinedload(cls.user), joinedload(cls.category))
             .order_by(cls.id)
         )
-        return db.session.execute(stmt).scalars().all()
+        return db.session.execute(statement).scalars().unique().all()
 
     @classmethod
     def list_by_user(cls, user_id):
-        stmt = select(cls).filter_by(user_id=user_id).order_by(cls.id)
-        return db.session.execute(stmt).scalars().all()
+        return db.session.execute(
+            select(cls).where(cls.user_id == user_id).order_by(cls.id)
+        ).scalars().all()
 
     @classmethod
-    def search(cls, text='', status='', priority=None, user_id=None):
-        stmt = select(cls)
+    def search(cls, text=None, status=None, priority=None, user_id=None):
+        conditions = []
         if text:
             pattern = f'%{text}%'
-            stmt = stmt.where(or_(cls.title.like(pattern), cls.description.like(pattern)))
+            conditions.append(db.or_(cls.title.like(pattern), cls.description.like(pattern)))
         if status:
-            stmt = stmt.where(cls.status == status)
+            conditions.append(cls.status == status)
         if priority is not None:
-            stmt = stmt.where(cls.priority == priority)
+            conditions.append(cls.priority == priority)
         if user_id is not None:
-            stmt = stmt.where(cls.user_id == user_id)
-        return db.session.execute(stmt.order_by(cls.id)).scalars().all()
+            conditions.append(cls.user_id == user_id)
+        statement = select(cls).where(*conditions).order_by(cls.id)
+        return db.session.execute(statement).scalars().all()
 
     @classmethod
-    def count(cls):
+    def list_overdue(cls, now=None):
+        statement = (
+            select(cls)
+            .where(
+                cls.due_date.is_not(None),
+                cls.due_date < (now or utcnow()),
+                cls.status.not_in(TASK_CLOSED_STATUSES),
+            )
+            .order_by(cls.id)
+        )
+        return db.session.execute(statement).scalars().all()
+
+    @classmethod
+    def count_all(cls):
         return db.session.scalar(select(func.count(cls.id)))
 
     @classmethod
-    def count_by_status(cls):
-        rows = db.session.execute(select(cls.status, func.count(cls.id)).group_by(cls.status)).all()
+    def count_grouped_by(cls, column):
+        """Contagem de tasks por valor da coluna, numa única query: {valor: quantidade}."""
+        rows = db.session.execute(select(column, func.count(cls.id)).group_by(column)).all()
         return dict(rows)
 
     @classmethod
-    def count_by_priority(cls):
-        rows = db.session.execute(select(cls.priority, func.count(cls.id)).group_by(cls.priority)).all()
-        return dict(rows)
+    def count_created_since(cls, moment):
+        return db.session.scalar(select(func.count(cls.id)).where(cls.created_at >= moment))
+
+    @classmethod
+    def count_done_since(cls, moment):
+        return db.session.scalar(
+            select(func.count(cls.id)).where(cls.status == TASK_STATUS_DONE, cls.updated_at >= moment)
+        )
 
     @classmethod
     def count_by_user_and_status(cls):
-        """Devolve {user_id: {status: quantidade}} numa única query."""
+        """{user_id: {status: quantidade}} numa única query."""
         rows = db.session.execute(
-            select(cls.user_id, cls.status, func.count(cls.id))
-            .where(cls.user_id.is_not(None))
-            .group_by(cls.user_id, cls.status)
+            select(cls.user_id, cls.status, func.count(cls.id)).group_by(cls.user_id, cls.status)
         ).all()
         result = {}
         for user_id, status, total in rows:
             result.setdefault(user_id, {})[status] = total
         return result
 
-    @classmethod
-    def count_by_category(cls):
-        rows = db.session.execute(
-            select(cls.category_id, func.count(cls.id))
-            .where(cls.category_id.is_not(None))
-            .group_by(cls.category_id)
-        ).all()
-        return dict(rows)
-
-    @classmethod
-    def count_by_user(cls):
-        rows = db.session.execute(
-            select(cls.user_id, func.count(cls.id))
-            .where(cls.user_id.is_not(None))
-            .group_by(cls.user_id)
-        ).all()
-        return dict(rows)
-
-    @classmethod
-    def _overdue_condition(cls):
-        return (cls.due_date.is_not(None)) & (cls.due_date < utcnow()) & (cls.status.not_in(FINISHED_STATUSES))
-
-    @classmethod
-    def count_overdue(cls):
-        return db.session.scalar(select(func.count(cls.id)).where(cls._overdue_condition()))
-
-    @classmethod
-    def list_overdue(cls):
-        return db.session.execute(select(cls).where(cls._overdue_condition()).order_by(cls.id)).scalars().all()
-
-    @classmethod
-    def count_created_in_last_days(cls, days):
-        since = utcnow() - timedelta(days=days)
-        return db.session.scalar(select(func.count(cls.id)).where(cls.created_at >= since))
-
-    @classmethod
-    def count_done_in_last_days(cls, days):
-        since = utcnow() - timedelta(days=days)
-        stmt = select(func.count(cls.id)).where(cls.status == STATUS_DONE, cls.updated_at >= since)
-        return db.session.scalar(stmt)
-
-    # ---- escrita
-
+    # --- escrita
     @classmethod
     def create(cls, **fields):
         task = cls(**fields)
         db.session.add(task)
-        commit_or_raise('Erro ao criar task')
+        commit_or_raise(cls.CREATE_ERROR)
         return task
 
-    def update(self, **fields):
-        for name, value in fields.items():
-            setattr(self, name, value)
+    def update(self, fields):
+        for attribute, value in fields.items():
+            setattr(self, attribute, value)
         self.updated_at = utcnow()
-        commit_or_raise('Erro ao atualizar')
+        commit_or_raise(self.UPDATE_ERROR)
 
     def delete(self):
         db.session.delete(self)
-        commit_or_raise('Erro ao deletar')
+        commit_or_raise(self.DELETE_ERROR)

@@ -1,17 +1,21 @@
+import logging
+
 from flask import jsonify
 from werkzeug.exceptions import HTTPException
 
 from errors import AppError
 
+logger = logging.getLogger(__name__)
+
 
 def register_error_handlers(app):
     @app.errorhandler(AppError)
-    def tratar_erro_de_dominio(err):
+    def handle_app_error(err):
         return jsonify(err.to_body()), err.status_code
 
     @app.errorhandler(Exception)
-    def tratar_erro_inesperado(err):
-        if isinstance(err, HTTPException):  # 404/405 do próprio Flask seguem como estavam
+    def handle_unexpected(err):
+        if isinstance(err, HTTPException):
             return err
-        app.logger.exception("Erro não tratado")
+        logger.exception("Erro não tratado")
         return jsonify({"erro": "Erro interno do servidor"}), 500

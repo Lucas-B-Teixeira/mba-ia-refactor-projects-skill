@@ -1,5 +1,20 @@
 @baseUrl = http://localhost:3000
-@adminKey = troque-por-uma-chave-forte
+# Defina ADMIN_EMAIL e ADMIN_PASSWORD no ambiente antes de subir a aplicação.
+@adminEmail = admin@example.com
+@adminPassword = troque-esta-senha
+
+### Login do administrador (devolve { "token": "..." })
+# @name login
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}"
+}
+
+###
+@token = {{login.response.body.token}}
 
 ### Checkout - sucesso
 POST {{baseUrl}}/api/checkout
@@ -25,10 +40,10 @@ Content-Type: application/json
   "card": "5111222233334444"
 }
 
-### Relatório financeiro administrativo (exige ADMIN_API_KEY no servidor)
+### Relatório financeiro administrativo (exige token de admin)
 GET {{baseUrl}}/api/admin/financial-report
-X-Admin-Key: {{adminKey}}
+Authorization: Bearer {{token}}
 
-### Deletar usuário (exige ADMIN_API_KEY no servidor)
+### Deletar usuário (exige token de admin)
 DELETE {{baseUrl}}/api/users/1
-X-Admin-Key: {{adminKey}}
+Authorization: Bearer {{token}}

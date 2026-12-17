@@ -97,6 +97,7 @@ Nem todo anti-pattern existe em todo projeto. Reporte só o que encontrar.
 
 **Impacto:** vazamento do banco expõe todas as senhas; hash fraco é revertido em segundos.
 **Playbook:** PB-07.
+**Hash legado:** se já existem senhas gravadas com o formato antigo, a aplicação pode ler esse formato só para validar o login e regravar na hora com o hash novo. Isso é uma transição, não um anti-pattern remanescente, desde que a leitura do formato antigo fique isolada numa função, nunca grave hash fraco e esteja listada em "Behavior Changes". Nos dados de seed a skill grava já o hash novo, sem depender do formato antigo.
 
 ### AP-05 Endpoints perigosos e vazamento de dados sensíveis
 **Definição:** rotas que dão poder excessivo sem proteção, ou dados sensíveis saindo em respostas e logs.
@@ -185,7 +186,7 @@ Nem todo anti-pattern existe em todo projeto. Reporte só o que encontrar.
 
 **Impacto:** qualquer pessoa executa operações administrativas.
 **Playbook:** PB-08 (guardas), PB-12 (middleware).
-**Atenção:** a skill não inventa um sistema de login novo. Quando faltar infraestrutura de auth, aplique o guarda mínimo do PB-08 e registre o resto como recomendação.
+**Atenção:** o finding só é considerado corrigido quando existe autenticação de verdade: token assinado e com expiração, validado por middleware, e papel admin checado nas rotas sensíveis (PB-08). Se o projeto não tem endpoint de login, a skill cria um mínimo, usando as credenciais que já existem no banco.
 
 ### AP-11 Callback hell e fluxo assíncrono ingerenciável
 **Definição:** callbacks aninhados em 3 ou mais níveis, contadores manuais para saber quando terminou, erros ignorados nos níveis internos.

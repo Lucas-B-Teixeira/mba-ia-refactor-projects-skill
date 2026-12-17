@@ -135,3 +135,10 @@ Não refatore por refatorar. Avalie cada arquivo:
 - [ ] Entry point claro e sem lógica
 - [ ] Nenhuma dependência de camada de cima para baixo invertida
 - [ ] `.env.example` e README do projeto atualizados com o novo layout
+
+## Autenticação e autorização
+
+- **Token:** gerado e validado num service (`token_service`), com segredo e prazo vindos da config.
+- **Middleware:** `middlewares/auth` com `require_auth` (identifica o usuário) e `require_admin` (exige papel admin). As rotas declaram qual usam; os controllers só leem o usuário do contexto da requisição.
+- **Rotas públicas** ficam explícitas e curtas. O que não for público exige login.
+- O formato do token e o segredo nunca aparecem em controllers, models ou respostas.

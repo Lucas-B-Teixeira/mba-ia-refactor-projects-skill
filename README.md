@@ -10,7 +10,7 @@ O repositório tem 3 projetos de teste, cada um em uma stack diferente:
 | `ecommerce-api-legacy` | Node.js + Express + SQLite | API de cursos com checkout |
 | `task-manager-api` | Python + Flask + SQLAlchemy | Gerenciador de tarefas |
 
-A skill está em `.claude/skills/refactor-arch/` dentro de cada projeto (as três cópias são idênticas). Os relatórios da Fase 2 estão em `reports/`. A skill foi rodada de verdade no Claude Code CLI, uma vez em cada projeto, com `claude "/refactor-arch"`. O código refatorado de cada pasta é o que ela produziu na Fase 3.
+A skill está em `.claude/skills/refactor-arch/` dentro de cada projeto (as três cópias são idênticas). Os relatórios da Fase 2 estão em `reports/`. A skill foi rodada de verdade no Claude Code CLI, no modo interativo, uma vez em cada projeto, com `claude "/refactor-arch"`. O código refatorado de cada pasta é o que ela produziu na Fase 3.
 
 ---
 
@@ -90,6 +90,8 @@ Antes de escrever a skill eu li o código dos três projetos para saber o que el
 - **Baseline antes de mexer.** Na Fase 3, antes de refatorar, a skill sobe a aplicação original e grava a resposta de cada endpoint. Depois da refatoração ela sobe de novo e compara. Mudança de comportamento só é aceita se for correção de segurança ou de bug, e precisa ser listada no resumo.
 - **Validação repetida depois de qualquer edição.** Se a skill mexe no código depois da comparação completa, ela precisa repetir a comparação inteira.
 - **Resumo final honesto.** A linha "Zero anti-patterns remaining" só aparece com ✓ quando "Not Fixed" está vazio. Senão aparece ✗ com a lista de IDs que sobraram.
+- **Corrigir tudo, sem deixar sobra.** A skill não pode largar finding pela metade. Só vai para "Not Fixed" o que for impossível de corrigir, com o motivo. Scripts auxiliares (como o `seed.py`) passam pelas mesmas regras, e código novo sem uso é ligado ao fluxo ou apagado.
+- **Autenticação de verdade.** Quando existe o AP-10, o playbook manda implementar token assinado com expiração, um middleware de login e outro de papel admin, e uma política clara de rotas públicas, logadas e de admin. Se o projeto não tem login, a skill cria um mínimo. Usa só o que a stack já tem: `itsdangerous` no Flask e `crypto` no Node, sem dependência nova.
 - **Limpeza do servidor.** No Windows, matar só o processo que escuta a porta pode deixar o launcher do Python vivo, com o servidor antigo ainda respondendo. A skill manda matar o processo e o pai e confirmar que a porta ficou livre antes de validar.
 
 ### Catálogo de anti-patterns
@@ -111,81 +113,86 @@ O catálogo descreve o problema pelo sintoma (por exemplo "query montada com con
 
 ### Iterações e desafios
 
-Como o enunciado sugere, não acertei de primeira. Rodei a skill seis vezes nos três projetos, e a cada rodada li os relatórios e os resumos da Fase 3 procurando erro. O que encontrei e corrigi nas referências:
+Como o enunciado sugere, não acertei de primeira. Rodei a skill sete vezes nos três projetos, e a cada rodada li os relatórios e os resumos da Fase 3 procurando erro. O que encontrei e corrigi nas referências:
 
-- **Linhas.** Escrevi um script que confere cada `arquivo:linha` do relatório contra o código original (no git). Numa rodada apareceu um finding com `File: ver seção Deprecated APIs`, sem linha. A regra passou a proibir isso, inclusive para APIs deprecated. Na rodada final, as 389 referências de linha dos três relatórios apontam para linhas existentes e com código.
+- **Linhas.** Escrevi um script que confere cada `arquivo:linha` do relatório contra o código original (no git). Numa rodada apareceu um finding com `File: ver seção Deprecated APIs`, sem linha. A regra passou a proibir isso, inclusive para APIs deprecated. Na rodada final, as 477 referências de linha dos três relatórios apontam para linhas existentes e com código.
 - **Falso positivo de API deprecated.** A skill listava `debug=True` e o `sqlite3` com callbacks como "API deprecated". Não são. O catálogo agora separa prática ruim de API deprecated.
 - **Falso positivo de integridade.** No projeto 3 ela apontou categoria apagada deixando tasks órfãs, mas o ORM já zera o `category_id`. Agora ela precisa ler os relacionamentos do ORM antes de registrar esse tipo de finding.
 - **Resumo que se contradizia.** Num resumo, a linha "Zero anti-patterns remaining" vinha com ✓ logo acima de uma lista de itens "Not Fixed". Agora é regra: ✓ só com "Not Fixed" vazio.
 - **Validação velha.** Num caso a skill renomeou um parâmetro depois da comparação completa e fez só um teste rápido. Agora ela repete tudo.
 - **Documentação desatualizada.** Num caso o header admin mudou e o `api.http` ficou com o antigo. A skill passou a atualizar README e arquivos de exemplo.
-- **Escalada de privilégio.** No projeto 3 qualquer um conseguia virar admin com um `PUT /users/<id>`. O playbook agora trata alterar `role`, criar admin e apagar usuário como operações protegidas pela chave de admin.
+- **Escalada de privilégio.** No projeto 3 qualquer um conseguia virar admin com um `PUT /users/<id>`. O playbook passou a tratar alterar `role`, criar admin e apagar usuário como operações só de admin.
+- **Skill incompleta.** Numa rodada a skill deixou sobras: login ainda com token falso, MD5, `print` no `seed.py` e um service sem uso. Eu tinha escrito no playbook para não inventar login, e isso deixava o AP-10 sem solução. Mudei: agora ela implementa autenticação real, refatora os scripts auxiliares e só fecha com zero pendências. Rodei tudo de novo e os três projetos terminaram com "Zero anti-patterns remaining".
+- **Rodar de verdade, no modo interativo.** Eu tinha rodado com `claude -p`. Na rodada final usei o terminal interativo, como no enunciado. As telas de primeira configuração e de confiar na pasta aparecem, e o `[y/n]` da Fase 2 foi respondido na própria tela.
 - **Windows.** O servidor antigo continuar respondendo depois de "parado" quase invalidou uma validação. A skill agora confirma que a porta está livre.
 
 ---
 
 ## C) Resultados
 
-Tudo abaixo vem da última rodada, com a skill final. Em cada projeto rodei `claude "/refactor-arch"` (sem argumentos, como no enunciado). A skill fez as Fases 1 e 2, salvou o relatório em `reports/` e parou na pergunta `[y/n]`. Respondi `y` na mesma sessão e ela seguiu com a Fase 3. Usei o modo não interativo (`claude -p`), então o `y` foi uma segunda chamada retomando a sessão. A skill salva o relatório como `audit-<nome-da-pasta>.md`, e eu renomeei para `audit-project-1.md`, `-2.md` e `-3.md`.
+Tudo abaixo vem da rodada final, com a skill completa. Em cada projeto rodei `claude "/refactor-arch"` (sem argumentos, como no enunciado) no terminal interativo do Claude Code, a partir de uma cópia limpa do código original. A skill fez as Fases 1 e 2, salvou o relatório em `reports/` e parou na pergunta `[y/n]`, sem alterar nenhum arquivo do projeto. Respondi `y` na própria tela e ela seguiu com a Fase 3. O terminal foi controlado por um script (pseudo-terminal) que abriu o `claude`, esperou a pergunta e digitou o `y`. A skill salva o relatório como `audit-<nome-da-pasta>.md`, e eu renomeei para `audit-project-1.md`, `-2.md` e `-3.md`.
 
 ### Achados por severidade
 
 | Projeto | CRITICAL | HIGH | MEDIUM | LOW | Total | APIs deprecated |
 |---|---|---|---|---|---|---|
-| code-smells-project | 6 | 5 | 4 | 4 | 19 | nenhuma (seção do relatório lista o que foi verificado) |
+| code-smells-project | 9 | 5 | 4 | 4 | 22 | nenhuma (a seção do relatório lista o que foi verificado) |
 | ecommerce-api-legacy | 5 | 6 | 3 | 4 | 18 | nenhuma |
 | task-manager-api | 4 | 3 | 6 | 4 | 17 | `datetime.utcnow()` e `Model.query.get()` |
 
 Relatórios completos: [reports/audit-project-1.md](reports/audit-project-1.md), [reports/audit-project-2.md](reports/audit-project-2.md), [reports/audit-project-3.md](reports/audit-project-3.md).
 
-Dos problemas da minha análise manual (seção A), a Fase 2 encontrou todos os anti-patterns de cada projeto, menos a duplicação de lógica no projeto 2. Isso dá 10 de 10 no projeto 1, 12 de 13 no projeto 2 e 12 de 12 no projeto 3, bem acima do mínimo de 5.
+Dos 10 problemas da minha análise manual (seção A) em cada projeto, a Fase 2 encontrou os 10 nos projetos 1 e 3. No projeto 2 achou 9 inteiros e metade de outro: o cache global apareceu (AP-07), mas o bloco de montagem duplicado do relatório não. Todos bem acima do mínimo de 5.
 
 ### Estrutura antes e depois
 
-**code-smells-project** (4 arquivos Python, ~780 linhas, para 26 arquivos e ~1000 linhas)
+**code-smells-project** (4 arquivos Python, ~780 linhas, para 30 arquivos e ~1100 linhas)
 
 ```
 Antes                       Depois
 app.py                      app.py               (create_app, composition root)
 controllers.py              errors.py
 models.py                   database.py          (conexão por requisição)
-database.py                 config/              (settings, constants)
+database.py                 seed.py
+                            config/              (settings, constants)
                             models/              (produto, usuario, pedido)
                             controllers/         (produto, usuario, pedido, relatorio, sistema, validators)
-                            routes/              (Blueprints finos por recurso)
-                            middlewares/         (error_handler, admin_guard)
-                            services/            (notification_service)
+                            views/               (Blueprints finos por recurso)
+                            middlewares/         (auth, error_handler)
+                            services/            (token_service, notification_service)
 ```
 
-**ecommerce-api-legacy** (3 arquivos JS, ~180 linhas, para 20 arquivos e ~470 linhas)
+**ecommerce-api-legacy** (3 arquivos JS, ~180 linhas, para 24 arquivos e ~640 linhas)
 
 ```
 Antes                       Depois
 src/app.js                  src/app.js           (createApp, composition root)
 src/AppManager.js           src/errors.js
 src/utils.js                src/config/          (index, constants)
-                            src/database/        (connection com promises, schema)
+                            src/database/        (connection com promises, schema e seed)
                             src/models/          (user, course, enrollment, payment, auditLog)
-                            src/controllers/     (checkout, report, user)
+                            src/controllers/     (auth, checkout, report, user)
                             src/routes/index.js
-                            src/middlewares/     (errorHandler, adminGuard, asyncHandler)
-                            src/services/        (passwordService, paymentService)
+                            src/middlewares/     (auth, errorHandler, asyncHandler)
+                            src/services/        (passwordService, tokenService, paymentService)
+                            src/utils/           (logger, validators)
 ```
 
-**task-manager-api** (15 arquivos Python, ~1160 linhas, para 32 arquivos e ~1350 linhas)
+**task-manager-api** (15 arquivos Python, ~1160 linhas, para 37 arquivos e ~1600 linhas)
 
 ```
 Antes                       Depois
 app.py                      app.py               (create_app, composition root)
 database.py                 database.py
 seed.py                     errors.py
-models/ (3)                 config/              (settings, constants)
-routes/ (3)                 models/              (task, user, category)
-services/ (1)               controllers/         (task, user, category, report, health, validators)
-utils/helpers.py            routes/              (task, user, category, report, health)
-                            middlewares/         (error_handler, admin_guard)
-                            services/            (notification_service)
-                            utils/               (clock, metrics)
+models/ (3)                 seed.py
+routes/ (3)                 config/              (settings, constants)
+services/ (1)               models/              (task, user, category, legacy_password)
+utils/helpers.py            controllers/         (auth, task, user, category, report, system, validators)
+                            routes/              (auth, task, user, category, report, system)
+                            middlewares/         (auth, error_handler)
+                            services/            (token_service, permissions, notification_service)
+                            utils/               (dates, calculations)
 ```
 
 ### Checklist de validação
@@ -218,59 +225,78 @@ utils/helpers.py            routes/              (task, user, category, report, 
 Como cada item foi conferido:
 
 - **Fase 1:** comparei o bloco impresso com o que o projeto tem de fato (stack, domínio, tabelas, número de endpoints).
-- **Fase 2, linhas exatas:** o script de verificação comparou cada `arquivo:linha` dos três relatórios com o código original. Resultado: 144 referências no projeto 1, 54 no projeto 2 e 191 no projeto 3, todas válidas (existem e têm código), nenhuma ignorada.
-- **Fase 2, pausa:** nas três execuções a primeira chamada terminou na pergunta `[y/n]` e a refatoração só começou depois do meu `y`.
-- **Fase 3:** a comparação com o baseline foi feita pela própria skill, e depois eu subi os três apps por conta própria (logs abaixo).
+- **Fase 2, linhas exatas:** o script de verificação comparou cada `arquivo:linha` dos três relatórios com o código original. Resultado: 187 referências no projeto 1, 64 no projeto 2 e 226 no projeto 3, todas válidas (existem e têm código). O script deixou de ler 2 trechos do projeto 1, que são sub-intervalos entre parênteses dentro de intervalos já conferidos.
+- **Fase 2, pausa:** nas três execuções a skill parou na pergunta `[y/n]` com o projeto intocado, e a refatoração só começou depois do `y`.
+- **Fase 3:** a comparação com o baseline foi feita pela própria skill, e depois eu subi os três apps por conta própria, fazendo login e usando o token (logs abaixo).
 
 ### Comparação com o baseline (feita pela skill)
 
 | Projeto | Endpoints | Chamadas comparadas | Idênticas | Diferentes (só mudanças listadas) | Anti-patterns que sobraram |
 |---|---|---|---|---|---|
-| code-smells-project | 18/18 | 79 | 63 | 16 | AP-09, AP-10, AP-17 |
-| ecommerce-api-legacy | 3/3 | 13 | 9 | 4 | nenhum |
-| task-manager-api | 22/22 | 108 | 93 | 15 | AP-04, AP-10, AP-19, AP-20 |
+| code-smells-project | 19/19 | 60 | 52 | 8 | nenhum |
+| ecommerce-api-legacy | 3/3 | 11 | 8 | 3 | nenhum |
+| task-manager-api | 22/22 | 97 | 88 | 9 | nenhum |
+
+Além da comparação, a skill exercitou os fluxos novos: 401 sem token, token inválido e token expirado, 403 por papel, login errado e entradas inválidas. No projeto 3 foram 31 verificações extras, todas passando. Os "diferentes" são as mudanças de comportamento listadas mais abaixo.
 
 ### Aplicações rodando depois da refatoração
 
-Subi cada projeto refatorado a partir de uma cópia temporária e chamei os endpoints. Nenhum log de boot tem aviso de deprecação (testei com `python -W always`).
+Subi cada projeto refatorado a partir de uma cópia temporária, com banco descartável, e chamei as rotas com login e token. Nenhum log de boot tem aviso de deprecação (testei com `python -W always`). Os tokens aparecem cortados.
 
 **code-smells-project (Python/Flask)**
 
 ```
+2026-12-16 23:12:12,123 INFO __main__: Servidor em http://127.0.0.1:5000
  * Serving Flask app 'app'
  * Debug mode: off
+2026-12-16 23:12:12,156 INFO werkzeug: WARNING: This is a development server. Do not use it in a production depl
  * Running on http://127.0.0.1:5000
-2026-12-16 10:23:04,662 INFO controllers.produto_controller: Listando 10 produtos
-2026-12-16 10:23:04,880 INFO controllers.usuario_controller: Login bem-sucedido para o usuario 1
-2026-12-16 10:23:04,897 INFO controllers.usuario_controller: Login falhou
-(linhas com 'deprecat' no log: 0)
+(linhas 'deprecat' no log: 0)
 
-GET    /health                                -> 200  {"counts":{"pedidos":0,"produtos":10,"usuarios":3},"databa
-GET    /produtos                              -> 200  {"dados":[{"ativo":1,"categoria":"informatica","criado_em"
-GET    /produtos/1                            -> 200  {"dados":{"ativo":1,"categoria":"informatica","criado_em":
-GET    /produtos/busca?q=note                 -> 200  {"dados":[{"ativo":1,"categoria":"informatica","criado_em"
-GET    /usuarios                              -> 200  {"dados":[{"criado_em":"2026-12-16 13:23:04","email":"admi
-POST   /login                                 -> 200  {"dados":{"email":"admin@loja.com","id":1,"nome":"Admin","
-POST   /login                                 -> 401  {"erro":"Email ou senha inv\u00e1lidos","sucesso":false}
-POST   /pedidos                               -> 201  {"dados":{"pedido_id":1,"total":5999.99},"mensagem":"Pedid
-GET    /pedidos                               -> 200  {"dados":[{"criado_em":"2026-12-16 13:23:04","id":1,"itens
-GET    /relatorios/vendas                     -> 200  {"dados":{"desconto_aplicavel":300.0,"faturamento_bruto":5
-POST   /admin/query                           -> 403  {"erro":"Acesso administrativo desabilitado ou chave inv\u
-POST   /admin/reset-db                        -> 403  {"erro":"Acesso administrativo desabilitado ou chave inv\u
+GET    /                                  publica                -> 200  {"endpoints":{"health":"/health","login":"/lo
+GET    /health                            publica                -> 200  {"counts":{"pedidos":0,"produtos":10,"usuario
+GET    /produtos                          publica                -> 200  {"dados":[{"ativo":1,"categoria":"informatica
+GET    /produtos/1                        publica                -> 200  {"dados":{"ativo":1,"categoria":"informatica"
+GET    /produtos/busca?q=note             publica                -> 200  {"dados":[{"ativo":1,"categoria":"informatica
+GET    /usuarios                          sem token              -> 401  {"erro":"Token ausente"}
+POST   /login                             login admin            -> 200  {"dados":{"email":"admin@loja.com","id":1,"no
+POST   /login                             login cliente          -> 200  {"dados":{"email":"joao@email.com","id":2,"no
+POST   /login                             SQLi                   -> 401  {"erro":"Email ou senha inv\u00e1lidos","suce
+POST   /login                             senha errada           -> 401  {"erro":"Email ou senha inv\u00e1lidos","suce
+GET    /usuarios                          token invalido         -> 401  {"erro":"Token inv\u00e1lido"}
+GET    /usuarios                          cliente                -> 403  {"erro":"Acesso restrito a administradores"}
+GET    /usuarios                          admin                  -> 200  {"dados":[{"criado_em":"2026-12-17 02:12:12",
+GET    /usuarios/1                        admin                  -> 200  {"dados":{"criado_em":"2026-12-17 02:12:12","
+POST   /pedidos                           cliente                -> 201  {"dados":{"pedido_id":1,"total":5999.99},"men
+GET    /pedidos                           admin                  -> 200  {"dados":[{"criado_em":"2026-12-17 02:12:13",
+GET    /pedidos/usuario/2                 cliente                -> 200  {"dados":[{"criado_em":"2026-12-17 02:12:13",
+GET    /relatorios/vendas                 sem token              -> 401  {"erro":"Token ausente"}
+GET    /relatorios/vendas                 cliente                -> 403  {"erro":"Acesso restrito a administradores"}
+GET    /relatorios/vendas                 admin                  -> 200  {"dados":{"desconto_aplicavel":300.0,"faturam
+POST   /admin/query                       admin                  -> 410  {"erro":"Execu\u00e7\u00e3o de SQL arbitr\u00
+POST   /admin/reset-db                    admin                  -> 200  {"mensagem":"Banco de dados resetado","sucess
 ```
 
 **ecommerce-api-legacy (Node/Express)**
 
 ```
-Frankenstein LMS rodando na porta 3000...
-(linhas com 'deprecat' no log: 0)
+[2026-12-17T02:12:30.870Z] WARN PAYMENT_GATEWAY_KEY não definida: usando gateway simulado.
+[2026-12-17T02:12:30.994Z] INFO Frankenstein LMS rodando na porta 3000...
+[2026-12-17T02:12:31.562Z] INFO Processando cartão **** 4444
+[2026-12-17T02:12:31.676Z] INFO Processando cartão **** 4444
+(linhas 'deprecat' no log: 0)
 
-POST   /api/checkout                          -> 200  {"msg":"Sucesso","enrollment_id":2}
-POST   /api/checkout                          -> 400  Pagamento recusado
-GET    /api/admin/financial-report            -> 403  Acesso administrativo desabilitado ou chave inválida
-GET    /api/admin/financial-report            -> 200  [{"course":"Clean Architecture","revenue":1994,"students":
-DELETE /api/users/1                           -> 403  Acesso administrativo desabilitado ou chave inválida
-DELETE /api/users/1                           -> 200  Usuário deletado com sucesso.
+POST   /api/checkout                      publica                -> 200  {"msg":"Sucesso","enrollment_id":2}
+POST   /api/checkout                      recusado               -> 400  Pagamento recusado
+GET    /api/admin/financial-report        sem token              -> 401  Token ausente
+POST   /api/auth/login                    login aluno            -> 200  {"token":"eyJzdWIi...
+POST   /api/auth/login                    login admin            -> 200  {"token":"eyJzdWIi...
+POST   /api/auth/login                    senha errada           -> 401  Credenciais inválidas
+GET    /api/admin/financial-report        aluno                  -> 403  Acesso restrito a administradores
+GET    /api/admin/financial-report        admin                  -> 200  [{"course":"Clean Architecture","revenue":199
+DELETE /api/users/2                       sem token              -> 401  Token ausente
+DELETE /api/users/2                       aluno                  -> 403  Acesso restrito a administradores
+DELETE /api/users/2                       admin                  -> 200  Usuário deletado, junto com suas matrículas e
 ```
 
 **task-manager-api (Python/Flask)**
@@ -278,62 +304,69 @@ DELETE /api/users/1                           -> 200  Usuário deletado com suce
 ```
  * Serving Flask app 'app'
  * Debug mode: off
+2026-12-16 23:12:41,519 INFO werkzeug: WARNING: This is a development server. Do not use it in a production depl
  * Running on http://127.0.0.1:5000
-2026-12-16 10:23:19,302 INFO controllers.task_controller: Task criada: 11 - Escrever README
-(linhas com 'deprecat' no log: 0)
+2026-12-16 23:12:41,521 INFO werkzeug: Press CTRL+C to quit
+(linhas 'deprecat' no log: 0)
 
-GET    /                                      -> 200  {"message":"Task Manager API","version":"1.0"}
-GET    /health                                -> 200  {"status":"ok","timestamp":"2026-12-16 10:23:18.922442"}
-GET    /tasks                                 -> 200  [{"category_id":1,"category_name":"Backend","created_at":"
-GET    /tasks/1                               -> 200  {"category_id":1,"created_at":"2026-12-16 13:23:17.187420"
-GET    /tasks/search?q=a                      -> 200  [{"category_id":1,"created_at":"2026-12-16 13:23:17.187420
-GET    /tasks/stats                           -> 200  {"cancelled":1,"completion_rate":10.0,"done":1,"in_progres
-GET    /users                                 -> 200  [{"active":true,"created_at":"2026-12-16 13:23:17.164351",
-GET    /categories                            -> 200  [{"color":"#3498db","created_at":"2026-12-16 13:23:17.1738
-GET    /reports/summary                       -> 200  {"generated_at":"2026-12-16 13:23:19.082441","overdue":{"c
-GET    /reports/user/1                        -> 200  {"statistics":{"cancelled":0,"completion_rate":0.0,"done":
-POST   /login                                 -> 200  {"message":"Login realizado com sucesso","token":"fake-jwt
-POST   /tasks                                 -> 201  {"category_id":null,"created_at":"2026-12-16 13:23:19.2872
-POST   /tasks                                 -> 400  {"error":"T\u00edtulo muito curto"}
-PUT    /users/2                               -> 403  {"error":"Acesso administrativo desabilitado ou chave inv\
+GET    /                                  publica                -> 200  {"message":"Task Manager API","version":"1.0"
+GET    /health                            publica                -> 200  {"status":"ok","timestamp":"2026-12-16 23:12:
+GET    /tasks                             sem token              -> 401  {"error":"Token ausente"}
+POST   /login                             login user             -> 200  {"message":"Login realizado com sucesso","tok
+POST   /login                             senha errada           -> 401  {"error":"Credenciais inv\u00e1lidas"}
+GET    /tasks                             user                   -> 200  [{"category_id":1,"category_name":"Backend","
+GET    /tasks/1                           user                   -> 200  {"category_id":1,"created_at":"2026-12-17 02:
+GET    /tasks/search?q=a                  user                   -> 200  [{"category_id":1,"created_at":"2026-12-17 02
+GET    /tasks/stats                       user                   -> 200  {"cancelled":1,"completion_rate":10.0,"done":
+GET    /users                             user                   -> 200  [{"active":true,"created_at":"2026-12-17 02:1
+GET    /categories                        user                   -> 200  [{"color":"#3498db","created_at":"2026-12-17
+GET    /reports/summary                   user                   -> 200  {"generated_at":"2026-12-17 02:12:42.656934",
+GET    /reports/user/1                    user                   -> 200  {"statistics":{"cancelled":0,"completion_rate
+POST   /tasks                             user                   -> 201  {"category_id":null,"created_at":"2026-12-17
+POST   /tasks                             dado invalido          -> 400  {"error":"T\u00edtulo muito curto"}
+PUT    /users/2                           escalar papel          -> 200  {"active":true,"created_at":"2026-12-17 02:12
+DELETE /users/2                           user                   -> 200  {"message":"Usu\u00e1rio deletado com sucesso
+GET    /tasks                             token invalido         -> 401  {"error":"Token inv\u00e1lido"}
 ```
+
+No projeto 3 o usuário `joao@email.com` do seed é admin, por isso as rotas de admin responderam 200 no log acima. Repeti o teste com a `maria@email.com`, que não é admin: `GET /users`, `GET /reports/summary`, `PUT /users/1` com `role` e `DELETE /users/1` deram 403.
 
 ### Mudanças de comportamento (como a skill listou)
 
 **code-smells-project**
-- `GET /usuarios` e `GET /usuarios/<id>` não devolvem mais `senha`, e `GET /health` perdeu `secret_key`, `db_path`, `debug` e `ambiente`.
-- `POST /admin/query` não executa mais SQL (403). `POST /admin/reset-db` e `GET /relatorios/vendas` exigem `X-Admin-Key` igual a `ADMIN_API_KEY`.
-- Login com `' OR '1'='1` agora dá 401. Senhas passam a ser guardadas com hash (as do seed continuam as mesmas).
-- Erro inesperado devolve mensagem genérica, sem o texto da exceção.
-- Entradas que davam 500 (corpo não JSON no login, `preco_min` não numérico, item sem `produto_id`) agora dão 400. Quantidade menor ou igual a zero é rejeitada, produto repetido não deixa o estoque negativo, e status de pedido inexistente dá 404.
-- Host padrão `127.0.0.1` e debug desligado.
+- `POST /login` devolve um `token` assinado (campo `dados.token`) que vale por `TOKEN_TTL_SECONDS`. As rotas protegidas pedem `Authorization: Bearer <token>`: 401 sem token, inválido ou expirado, 403 sem permissão.
+- Só admin: `GET /usuarios`, `POST/PUT/DELETE /produtos`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas` e `POST /admin/reset-db` (que ainda precisa de `ADMIN_ENABLED=true`). Logado: `POST /pedidos` (cliente só para si). Próprio usuário ou admin: `GET /usuarios/<id>` e `GET /pedidos/usuario/<id>`. Públicas: `/`, `/health`, `POST /login`, `POST /usuarios` e a consulta de produtos.
+- `POST /admin/query` não executa mais SQL e responde 410.
+- Respostas sem `senha`, e `GET /health` sem `secret_key`, `db_path` e `debug`. Login com `' OR '1'='1` dá 401.
+- Senhas guardadas com hash. As do seed continuam as mesmas, e senhas antigas em texto ainda entram e são regravadas com hash no login.
+- Entrada inválida e erros inesperados dão 400 ou 404 com mensagem clara, e 500 genérico sem o texto da exceção. Host padrão `127.0.0.1` e debug desligado.
 
 **ecommerce-api-legacy**
-- `GET /api/admin/financial-report` e `DELETE /api/users/:id` exigem `X-Admin-Key` (403 sem a chave ou sem `ADMIN_API_KEY` configurada).
-- O delete remove também matrículas e pagamentos, e usuário inexistente dá 404.
-- Checkout com pagamento recusado não cria mais o usuário, e sem `pwd` gera senha aleatória em vez de `123456`.
-- `card` que não é texto dá 400 em vez de derrubar a requisição, e falhas internas dão 500 "Erro interno".
-- A ordem do relatório passa a ser por id (antes dependia da ordem em que os callbacks terminavam).
+- Rota nova `POST /api/auth/login` (`email` e `password`, devolve `token`). O admin é criado no boot com `ADMIN_EMAIL` e `ADMIN_PASSWORD`, e a tabela `users` ganhou a coluna `role`.
+- `GET /api/admin/financial-report` e `DELETE /api/users/:id` exigem token de admin: 401 sem token, 403 para aluno.
+- O delete remove também matrículas e pagamentos, e usuário inexistente dá 404 (antes 200).
+- Checkout com pagamento recusado não cria mais o usuário pela metade, e sem `pwd` gera senha aleatória em vez de `123456`.
+- `card` que não é texto dá 400 em vez de derrubar a requisição. A ordem do relatório passa a ser por id, e o log mascara o cartão.
 
 **task-manager-api**
-- `password` não aparece mais nas respostas de usuário e de login. Hashes novos usam werkzeug, e contas com MD5 continuam entrando e são migradas no primeiro login.
-- `DELETE /users/<id>`, `POST /users` com `role` diferente de `user` e `PUT /users/<id>` com `role` ou `active` exigem `X-Admin-Key` (403 sem ela).
-- Prioridade ou outros campos com tipo inválido dão 400 em vez de 500.
-- Host padrão `127.0.0.1` e debug desligado.
+- `POST /login` devolve um token real no mesmo campo `token` (antes `fake-jwt-token-<id>`). As rotas de tasks, categorias e usuários pedem `Authorization: Bearer <token>`.
+- Só admin: `GET /users`, `GET /reports/summary`, `DELETE /users/<id>`, mudar `role` ou `active` e criar usuário com papel diferente de `user`. Dados de um usuário (`/reports/user/<id>`, edição) só para ele mesmo ou admin.
+- `password` não aparece mais nas respostas de usuário e de login. Hashes novos usam scrypt, e contas com MD5 continuam entrando e são migradas no primeiro login.
+- `POST /login` sem corpo passou de 415 para 400, e prioridade ou outros campos com tipo inválido dão 400 em vez de 500.
+- O `seed.py` agora lê a senha dos usuários de exemplo da variável `SEED_PASSWORD`. Host padrão `127.0.0.1` e debug desligado.
 
-### O que sobrou (listado pela própria skill em "Not Fixed")
+### O que sobrou
 
-- **Autenticação real (AP-10)** nos projetos 1 e 3: não existe login com token. A skill só protegeu as operações administrativas e deixou o ponto de extensão (middleware) pronto. No projeto 3 o login ainda devolve `fake-jwt-token-<id>`.
-- **Projeto 1, AP-09:** apagar produto deixa itens de pedido apontando para ele, e o schema não tem chave estrangeira. Resolver mudaria o contrato.
-- **Projeto 3:** a verificação de hash MD5 continua só para migrar contas antigas, o `NotificationService` está montado mas nenhum fluxo o chama (ligar mandaria e-mails reais), e o `seed.py` ainda usa `print`.
+Nada nos três projetos: a linha final de cada um foi "Zero anti-patterns remaining" e o campo "Not Fixed" ficou como "none". Um detalhe: no projeto 3 o arquivo `models/legacy_password.py` ainda lê o formato antigo de senha (MD5), só para aceitar o login de contas antigas e trocar pelo hash novo na hora. Isso é a transição documentada acima, e nunca se grava MD5 novo.
 
 ### Observações entre stacks
 
 - Os mesmos problemas aparecem nas duas linguagens com outra cara. A SQL Injection do Python é concatenação com f-string, e no Node o equivalente é template string, mas o sintoma é o mesmo.
 - O callback hell só existiu no Node. A skill resolveu com um wrapper de promises em volta do `sqlite3` e `async/await`, e o relatório virou uma query com JOIN no lugar de uma query por curso e por matrícula.
+- A autenticação foi montada com o que cada stack já tinha: `itsdangerous` (que vem com o Flask) nos projetos Python e `crypto` do Node no projeto 2, sem dependência nova. No projeto 2 não existia login, então a skill criou um endpoint mínimo.
 - No Flask a conexão por requisição vai no `g`. No Express as dependências são montadas no `app.js`.
-- Nos projetos Python a validação de entrada virou um módulo `validators` compartilhado, e no Node ficou nos controllers com o `errorHandler` central.
-- A skill respeitou o que já existia. No projeto 3, que tinha `models/` e `routes/`, ela manteve esses nomes e acrescentou `controllers/`, `config/` e `middlewares/`, e tirou as rotas de categoria do arquivo de relatórios.
+- Nos projetos Python a validação de entrada virou um módulo `validators` compartilhado, e no Node ficou em `utils/validators` com o `errorHandler` central.
+- A skill respeitou o que já existia. No projeto 3, que tinha `models/` e `routes/`, ela manteve esses nomes e acrescentou `controllers/`, `config/` e `middlewares/`.
 - Só o projeto 3 tinha APIs realmente deprecated. Nos outros dois a skill disse "None found" e listou o que checou.
 
 ---
@@ -367,9 +400,11 @@ claude "/refactor-arch"
 
 A skill imprime a Fase 1, depois o relatório da Fase 2, salva o arquivo em `reports/` (na raiz do repositório, com o nome `audit-<pasta>.md`) e para na pergunta `[y/n]`. Responda `y` para seguir para a refatoração ou `n` para parar sem alterar nada. Se quiser um nome específico, passe como argumento: `claude "/refactor-arch audit-project-1.md"`.
 
-Eu rodei no modo não interativo, em duas chamadas: `claude -p "/refactor-arch" --allowedTools "Read Grep Glob Write Edit Bash"` e depois `claude -p "y" --resume <id da sessão>` com as mesmas permissões.
+Na primeira vez o Claude Code mostra as telas de configuração (tema) e de confiar na pasta. A skill usa Bash, Read, Write e Edit, então ele pede permissão para essas ferramentas ao longo da execução. Nas minhas rodadas eu deixei essas permissões liberadas num `.claude/settings.local.json` da cópia de teste. Também dá para rodar no modo não interativo, em duas chamadas: `claude -p "/refactor-arch" --allowedTools "Read Grep Glob Write Edit Bash"` e depois `claude -p "y" --resume <id da sessão>`.
 
 ### Rodar os projetos refatorados
+
+Todos os projetos usam token de login. Veja o `.env.example` de cada um.
 
 **code-smells-project** (porta 5000)
 
@@ -379,34 +414,34 @@ pip install -r requirements.txt
 python app.py
 ```
 
-O banco `loja.db` é criado no primeiro boot, com dados de exemplo. Para `/admin/reset-db` use `ADMIN_ENABLED=true`, `ADMIN_API_KEY=algum-valor` e o header `X-Admin-Key`. `GET /relatorios/vendas` também exige o header.
+O banco `loja.db` é criado no primeiro boot, com dados de exemplo. Faça `POST /login` com `{"email": "admin@loja.com", "senha": "admin123"}`, pegue o `token` em `dados.token` e envie `Authorization: Bearer <token>` nas rotas protegidas. `POST /admin/reset-db` também exige `ADMIN_ENABLED=true`.
 
 **ecommerce-api-legacy** (porta 3000)
 
 ```bash
 cd ecommerce-api-legacy
 npm install
-ADMIN_API_KEY=algum-valor npm start
+ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD=uma-senha npm start
 ```
 
-No PowerShell: `$env:ADMIN_API_KEY="algum-valor"; npm start`. As rotas `GET /api/admin/financial-report` e `DELETE /api/users/:id` pedem o header `X-Admin-Key`. O arquivo `api.http` tem exemplos.
+No PowerShell: `$env:ADMIN_EMAIL="admin@example.com"; $env:ADMIN_PASSWORD="uma-senha"; npm start`. Faça `POST /api/auth/login` com esse e-mail e senha, e use o `token` nas rotas `GET /api/admin/financial-report` e `DELETE /api/users/:id`. O arquivo `api.http` tem exemplos.
 
 **task-manager-api** (porta 5000)
 
 ```bash
 cd task-manager-api
 pip install -r requirements.txt
-python seed.py
+SEED_PASSWORD=uma-senha python seed.py
 python app.py
 ```
 
-Rode o `seed.py` antes do primeiro boot, senão as listagens vêm vazias. As operações administrativas (apagar usuário, mudar `role` ou `active`) exigem `X-Admin-Key` com o valor de `ADMIN_API_KEY`.
+No PowerShell: `$env:SEED_PASSWORD="uma-senha"; python seed.py`. Rode o `seed.py` antes do primeiro boot, senão as listagens vêm vazias. Depois faça `POST /login` com `{"email": "joao@email.com", "password": "uma-senha"}` (o João é admin) e use o `token` no header `Authorization`.
 
 ### Como validar que a refatoração funcionou
 
-1. Suba o app e chame as rotas principais (`GET /health` nos projetos Flask, `POST /api/checkout` no projeto 2). Os exemplos da seção C mostram o resultado esperado.
+1. Suba o app e chame as rotas principais (`GET /health` nos projetos Flask, `POST /api/checkout` no projeto 2). Para as rotas protegidas, faça o login e use o token. Os exemplos da seção C mostram o resultado esperado.
 2. Confira que o boot não imprime erro nem aviso de deprecação (`python -W always app.py` nos projetos Python).
-3. Confira os relatórios: `reports/audit-project-N.md` precisa ter pelo menos 5 findings, ao menos um CRITICAL ou HIGH, e cada `File:` com linhas. Para comparar com o código original, use `git show HEAD:<pasta>/<arquivo>`.
+3. Confira os relatórios: `reports/audit-project-N.md` precisa ter pelo menos 5 findings, ao menos um CRITICAL ou HIGH, e cada `File:` com linhas. Para comparar com o código original, use `git show 6d1ce62:<pasta>/<arquivo>` (o commit inicial).
 4. Para comparar o comportamento com o original, pegue o commit inicial do repositório, grave as respostas de cada endpoint e compare com as do código refatorado. Esperado: só as diferenças listadas na seção C.
 
 ### Ordem sugerida

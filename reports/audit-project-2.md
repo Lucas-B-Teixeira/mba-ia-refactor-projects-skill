@@ -12,117 +12,117 @@ CRITICAL: 5 | HIGH: 6 | MEDIUM: 3 | LOW: 4
 
 ### [CRITICAL] Credenciais e segredos hardcoded (AP-01)
 File: src/utils.js:2-5
-Description: O objeto `config` guarda `dbUser: "admin_master"`, `dbPass: "senha_super_secreta_prod_123"`, `paymentGatewayKey: "pk_live_1234567890abcdef"` (prefixo de chave live) e `smtpUser` em literais de string. A porta (linha 6) também é fixa.
-Impact: Quem lê o repositório obtém a chave do gateway de pagamento e as credenciais do banco; rotacionar exige novo deploy.
-Recommendation: Ler tudo de variáveis de ambiente num módulo de config central e criar `.env.example` (PB-01).
+Description: O objeto `config` guarda `dbUser: "admin_master"`, `dbPass: "senha_super_secreta_prod_123"`, `paymentGatewayKey: "pk_live_1234567890abcdef"` (prefixo de chave live) e `smtpUser` como literais no código.
+Impact: Quem lê o repositório obtém a chave live do gateway de pagamento e as credenciais de banco; rotacionar exige novo deploy.
+Recommendation: Ler segredos de variáveis de ambiente num módulo de config e criar `.env.example` (PB-01).
 
 ### [CRITICAL] God Class / God File (AP-03)
 File: src/AppManager.js:4-139
-Description: A classe `AppManager` cria a conexão SQLite (7), cria tabelas e faz seed (`initDb`, 10-23), declara as 3 rotas, executa SQL, valida entrada, calcula receita e orquestra checkout/relatório/remoção (`setupRoutes`, 25-138).
-Impact: Impossível testar regra, SQL ou rota isoladamente; qualquer mudança afeta tudo.
-Recommendation: Separar em config, database, models, controllers e routes (PB-03).
+Description: A classe `AppManager` cria o banco (`constructor`, linha 7), define schema e seed (`initDb`, 10-23) e declara as três rotas com SQL, regras de pagamento e relatório (`setupRoutes`, 25-138). `setupRoutes` tem ~113 linhas com até 8 níveis de aninhamento.
+Impact: Impossível testar rotas, regra ou dados isoladamente; qualquer mudança afeta tudo.
+Recommendation: Separar em config, database, models, controllers, routes e middlewares (PB-03).
 
 ### [CRITICAL] God Class / God File (AP-03)
 File: src/utils.js:1-25
-Description: O `utils.js` mistura configuração e segredos (1-7), cache global (9, 12-15) e "criptografia" de senha (17-23) num único módulo genérico.
-Impact: Três responsabilidades sem relação acopladas; qualquer módulo que precise de uma importa todas.
-Recommendation: Dividir em `config`, serviço de cache/log e serviço de senha (PB-03).
+Description: `utils.js` mistura configuração e segredos (1-7), cache global (9, 12-15) e "criptografia" de senha (17-23) num módulo só.
+Impact: Três responsabilidades sem relação evoluem juntas e todo arquivo importa o módulo inteiro.
+Recommendation: Dividir em módulo de config, serviço de senha e (se necessário) cache injetável (PB-03).
 
-### [CRITICAL] Senha armazenada de forma insegura (AP-04)
-File: src/utils.js:17-23; src/AppManager.js:18, 68
-Description: `badCrypto` concatena 10000 vezes os 2 primeiros caracteres do base64 da senha e devolve `substring(0, 10)`: sem salt, determinístico e reversível (equivale a base64 dos primeiros caracteres). Usa `"123456"` como senha padrão quando `pwd` não vem (68). O seed grava a senha `'123'` em texto puro (18).
-Impact: Um vazamento do banco expõe senhas de fato; senhas diferentes com o mesmo prefixo colidem.
-Recommendation: Hash com `crypto.scrypt` e salt aleatório, aceitando o formato legado do seed; remover senha padrão (PB-07).
+### [CRITICAL] Senha armazenada ou comparada de forma insegura (AP-04)
+File: src/utils.js:17-23; src/AppManager.js:18, 68-69
+Description: `badCrypto` concatena 10000 vezes os 2 primeiros caracteres do base64 da senha e devolve `substring(0, 10)`: sem salt, reversível e com colisões. Em `AppManager.js:68` a senha padrão é `"123456"` quando `pwd` não vem; a linha 18 grava a senha seed `'123'` em texto puro.
+Impact: Qualquer senha de 2 caracteres iniciais iguais gera o mesmo hash; vazamento do banco expõe todas as senhas.
+Recommendation: Usar hash com salt (crypto.scrypt), semear usuário já com hash novo e remover senha padrão (PB-07).
 
 ### [CRITICAL] Endpoints perigosos e vazamento de dados sensíveis (AP-05)
 File: src/AppManager.js:45
-Description: O checkout loga `Processando cartão ${cc} na chave ${config.paymentGatewayKey}`, escrevendo o número completo do cartão e a chave live do gateway no stdout.
-Impact: Violação de PCI-DSS/LGPD; chave e cartões ficam em logs.
-Recommendation: Remover dados sensíveis dos logs (no máximo últimos 4 dígitos) (PB-08).
+Description: O checkout loga o número completo do cartão (`cc`) e a chave do gateway (`config.paymentGatewayKey`) com `console.log`.
+Impact: Dados de cartão e chave live ficam em logs: violação de PCI/LGPD.
+Recommendation: Remover cartão e chave do log; logar apenas dado mascarado (PB-08).
 
 ### [HIGH] Regra de negócio dentro de controller ou rota (AP-06)
 File: src/AppManager.js:28-78, 80-129, 131-137
-Description: Os handlers de `/api/checkout` (51 linhas), `/api/admin/financial-report` (50 linhas) e `DELETE /api/users/:id` acessam `this.db` direto, decidem aprovação do pagamento (`cc.startsWith("4")`, 46), criam usuário, calculam receita (109) e orquestram várias entidades.
-Impact: Regra não reutilizável nem testável sem subir HTTP e banco.
-Recommendation: Mover para controllers/services e models; rotas só mapeiam URL (PB-04).
+Description: Os handlers acessam `this.db` direto e decidem regras: aprovação de pagamento por prefixo do cartão (46), criação implícita de usuário (66-75), matrícula + pagamento + auditoria (50-61) e cálculo de receita por curso (108-110). O handler de checkout tem ~50 linhas.
+Impact: Regra não é reutilizável nem testável sem subir HTTP.
+Recommendation: Mover fluxo para controllers/services e SQL para models (PB-04).
 
 ### [HIGH] Estado global mutável (AP-07)
-File: src/utils.js:9-10, 14, 25
-Description: `globalCache = {}` é escrito por `logAndCache` (14) e exportado (25); `totalRevenue` é um acumulador global exportado e nunca atualizado.
-Impact: Estado compartilhado entre requisições, cresce sem limite e dificulta testes.
-Recommendation: Encapsular cache em instância injetada ou remover o que não é usado (PB-05).
+File: src/utils.js:9-10, 12-15, 25; src/AppManager.js:2, 59
+Description: `globalCache = {}` é escrito por `logAndCache` (14), chamado em `AppManager.js:59`; `totalRevenue` é variável global exportada.
+Impact: Estado compartilhado entre requisições, cresce sem limite e não é testável.
+Recommendation: Remover estado global; se o cache for necessário, instância injetada (PB-05).
 
 ### [HIGH] Acoplamento forte sem injeção de dependência (AP-08)
-File: src/AppManager.js:2, 7; src/app.js:8-10
-Description: O construtor de `AppManager` cria o `sqlite3.Database(':memory:')` (7) e importa `config`/utils direto (2); `app.js` instancia e chama `initDb`/`setupRoutes` sem composition root.
-Impact: Impossível trocar o banco ou mockar dependências em teste.
-Recommendation: Config e conexão criadas no entry point e injetadas em models/controllers (PB-06).
+File: src/AppManager.js:2, 7; src/app.js:3, 8-10
+Description: `AppManager` instancia `new sqlite3.Database(':memory:')` no construtor e importa `config` e utilitários diretamente; `app.js` cria o manager e chama `initDb`/`setupRoutes` sem composition root.
+Impact: Não dá para trocar o banco ou mockar dependências em testes.
+Recommendation: Montar o grafo de objetos num único ponto e injetar db/models/controllers (PB-06).
 
 ### [HIGH] Escrita em várias etapas sem transação e sem integridade (AP-09)
-File: src/AppManager.js:48-72, 50-61, 131-136
-Description: O checkout cria o usuário (69) antes de o pagamento ser processado/recusado (48), e grava enrollment (50), payment (54) e audit_log (57) em chamadas separadas sem transação; falha em `payments` deixa matrícula sem pagamento. O `DELETE` remove só o usuário e a própria mensagem (135) admite matrículas e pagamentos "sujos"; não há `FOREIGN KEY` nas tabelas (12-16).
-Impact: Dados órfãos e inconsistentes (matrícula sem pagamento, usuário criado em checkout recusado).
-Recommendation: Transação única no checkout e remoção em cascata de enrollments/payments na mesma transação (PB-10).
+File: src/AppManager.js:50-61, 69-71, 131-136
+Description: O checkout grava usuário (69), matrícula (50), pagamento (54) e auditoria (57) em `run`s separados sem transação; falha no meio deixa matrícula sem pagamento. O `DELETE /api/users/:id` (133) só apaga o usuário e a resposta da linha 135 admite que matrículas e pagamentos ficam "sujos"; as tabelas (12-16) não têm FK nem cascade.
+Impact: Registros órfãos e dados inconsistentes.
+Recommendation: Transação única no checkout e remoção em cascata transacional na exclusão (PB-10).
 
-### [HIGH] Autenticação ou autorização ausente (AP-10)
+### [HIGH] Autenticação ou autorização ausente ou simulada (AP-10)
 File: src/AppManager.js:80, 131
-Description: `GET /api/admin/financial-report` (relatório financeiro com nomes de alunos) e `DELETE /api/users/:id` não verificam identidade; qualquer cliente anônimo acessa.
-Impact: Qualquer pessoa lê dados financeiros e apaga usuários.
-Recommendation: Guarda mínimo por token administrativo vindo do ambiente, sem inventar sistema de login; registrar o resto como recomendação (PB-08, PB-12).
+Description: `GET /api/admin/financial-report` e `DELETE /api/users/:id` não verificam identidade nem papel; não existe login nem coluna de papel na tabela `users` (12).
+Impact: Qualquer pessoa lê o relatório financeiro e apaga usuários.
+Recommendation: Criar login mínimo, token assinado com expiração, middleware de autenticação e de admin (PB-08, PB-12).
 
 ### [HIGH] Callback hell e fluxo assíncrono ingerenciável (AP-11)
 File: src/AppManager.js:37-77, 83-128
-Description: Checkout tem callbacks aninhados em até 6 níveis (37, 40, 50, 54, 57) e mistura `function(){ this.lastID }` com arrows e `self`. O relatório sincroniza com contadores manuais `coursesPending` (86, 97, 120) e `enrPending` (93, 117) em 5 níveis.
-Impact: Difícil de ler; um erro interno trava a requisição sem resposta ou envia resposta duplicada.
-Recommendation: Promisificar o acesso ao banco e usar async/await com fluxo linear (PB-11).
+Description: Checkout com callbacks aninhados em 6 níveis (37, 40, 50, 54, 57) misturando `function(){ this.lastID }` com arrows e `self`; o relatório usa contadores manuais `coursesPending`/`enrPending` (86, 93, 117, 120) e `err` não é checado em 57, 92, 104, 106.
+Impact: Respostas duplicadas ou nunca enviadas e erros silenciosos (em 92, `enrollments` indefinido derruba o processo se a query falhar).
+Recommendation: Promisificar o acesso ao banco e usar async/await (PB-11).
 
 ### [MEDIUM] Query N+1 (AP-12)
-File: src/AppManager.js:89-127
-Description: Para cada curso roda uma query de matrículas (92); para cada matrícula uma de usuário (104) e outra de pagamento (106): 1 + C + 2·E consultas.
-Impact: Custo cresce com o volume de cursos e matrículas.
-Recommendation: Consulta única com JOIN agrupada em memória (PB-09).
+File: src/AppManager.js:89-125
+Description: Para cada curso há uma query de matrículas (92); para cada matrícula, outra de usuário (104) e outra de pagamento (106): 1 + N + 2M consultas.
+Impact: Custo cresce com cursos e matrículas.
+Recommendation: Uma consulta com JOIN agrupada em memória (PB-09).
 
-### [MEDIUM] Validação ausente e erros engolidos (AP-14)
-File: src/AppManager.js:57-60, 92-93, 104, 106, 133-135
-Description: Callbacks ignoram `err`: audit log (57) responde sucesso mesmo com falha; em 92 `enrollments.length` quebra se houver erro; 104 e 106 ignoram `err`; o `DELETE` (133) responde sucesso sem checar erro nem existência do usuário. O checkout valida só presença dos campos (35), sem formato de e-mail nem tipo de `c_id`.
-Impact: Falhas silenciosas, 500 por exceção não tratada, mensagem de sucesso falsa.
-Recommendation: Validar entrada e propagar erros ao tratador central (PB-12, PB-13).
+### [MEDIUM] Validação ausente ou inconsistente, erros engolidos (AP-14)
+File: src/AppManager.js:35, 46, 57, 92, 104, 106, 133-135
+Description: O corpo é validado só por presença (35); `cc.startsWith` (46) lança erro se `card` não for string; `err` é ignorado em 57, 92, 104, 106 e 133; o DELETE responde sucesso mesmo se o usuário não existir ou o SQL falhar.
+Impact: 500 para entrada inválida e sucesso falso em falhas.
+Recommendation: Validar tipos na entrada, checar existência e propagar erros (PB-12, PB-13).
 
 ### [MEDIUM] Tratamento de erro repetido em cada handler (AP-16)
-File: src/AppManager.js:38, 41, 51, 55, 70, 84
-Description: Cada ponto monta sua própria resposta de erro em texto puro (`"Erro DB"`, `"Erro Matrícula"`, `"Erro Pagamento"`...) e não existe middleware de erro de 4 argumentos.
-Impact: Respostas inconsistentes, sem formato padrão e sem ponto único de log.
-Recommendation: Middleware de erro central mantendo status e texto atuais (PB-12).
+File: src/AppManager.js:35, 38, 41, 48, 51, 55, 70, 84, 135; src/app.js:5-14
+Description: Cada ponto devolve `res.status(...).send("texto")` com mensagens soltas em texto puro; não há middleware de erro de 4 argumentos em `app.js`.
+Impact: Respostas inconsistentes e manutenção cara.
+Recommendation: Erros de domínio + middleware central de erro (PB-12).
 
 ### [LOW] Magic numbers e magic strings (AP-17)
-File: src/AppManager.js:46, 48, 68, 108; src/utils.js:6, 19, 22
-Description: Prefixo de cartão aprovado `"4"`, status `"PAID"`/`"DENIED"` repetidos, senha padrão `"123456"`, porta `3000`, `10000` iterações e `substring(0, 10)`.
+File: src/utils.js:19, 21, 22; src/AppManager.js:46, 48, 68, 98, 108, 113
+Description: `10000` iterações, `substring(0, 2)` e `(0, 10)`; prefixo `"4"` de cartão aprovado, status `"PAID"`/`"DENIED"`, senha padrão `"123456"` e `'Unknown'`.
 Impact: Regras de negócio escondidas em literais.
 Recommendation: Extrair constantes nomeadas (PB-15).
 
 ### [LOW] Nomes ruins (AP-18)
-File: src/AppManager.js:29-33, 90, 102; src/utils.js:17
-Description: Variáveis internas `u`, `e`, `p`, `cid`, `cc`, `c`, `enr`, e classe genérica `AppManager`/módulo `utils`. Os nomes dos campos do JSON (`usr`, `eml`, `pwd`, `c_id`, `card`) fazem parte do contrato e não mudam.
-Impact: Leitura difícil.
-Recommendation: Renomear só variáveis internas (PB-16).
+File: src/AppManager.js:26, 29-33, 92-102, 104
+Description: Variáveis `u`, `e`, `p`, `cid`, `cc`, `enr`, `self`, `c`, e a classe genérica `AppManager`; arquivo `utils.js` guarda de tudo. (Campos JSON `usr`, `eml`, `pwd`, `c_id`, `card` fazem parte do contrato e não mudam.)
+Impact: Dificulta a leitura do fluxo.
+Recommendation: Renomear variáveis internas e módulos (PB-16).
 
 ### [LOW] Código morto e imports não usados (AP-19)
-File: src/AppManager.js:2; src/utils.js:2-3, 5, 10, 25
-Description: `totalRevenue` é importado (AppManager.js:2), declarado (utils.js:10) e exportado (25) sem nunca ser lido; `dbUser`, `dbPass` e `smtpUser` nunca são usados.
+File: src/AppManager.js:2; src/utils.js:3-5, 10, 25
+Description: `totalRevenue` é importado (AppManager.js:2) e nunca usado; `globalCache` é exportado mas ninguém lê; `config.dbUser`, `dbPass` e `smtpUser` nunca são usados.
 Impact: Ruído e falsa impressão de funcionalidades.
 Recommendation: Remover (PB-16).
 
-### [LOW] Logging improvisado (AP-20)
+### [LOW] Logging improvisado e condicionais verbosas (AP-20)
 File: src/AppManager.js:45; src/utils.js:13; src/app.js:13
-Description: `console.log` em código de aplicação, incluindo log de cache em `logAndCache`.
-Impact: Sem níveis nem controle de saída.
-Recommendation: Logger simples centralizado (PB-16).
+Description: `console.log` direto para processamento de cartão, cache e boot do servidor.
+Impact: Sem níveis nem formato padronizado.
+Recommendation: Logger central simples (PB-16).
 
 ## Deprecated APIs
-None found. Checked: `new Buffer`/`Buffer()`, `req.param`, `body-parser`, `res.send(status)`/`res.json(status, obj)`, `fs.exists`, `url.parse`, `util.isArray`, `crypto.createCipher`, `createHash` em senha (grep em src/*.js, nenhuma ocorrência; `Buffer.from` em utils.js:20 é a API atual), e nenhum DeprecationWarning ao subir o app com `--trace-deprecation`.
+None found. Checked: `new Buffer`/`Buffer()` (o código usa `Buffer.from`), `req.param`, `body-parser` (usa `express.json()`), `res.send(status)`, `fs.exists`, `url.parse`, `util.is*`, `crypto.createCipher` e avisos de deprecação ao subir o app com `node --trace-deprecation`.
 
 ## Architecture Notes
-Monolítica sem camadas: `app.js` (14 linhas) só sobe o servidor; `AppManager.js` concentra banco, seed, rotas, SQL e regra; `utils.js` mistura config, cache e criptografia. Não há models, controllers, config por ambiente nem tratamento de erro central. A Fase 3 propõe `config/`, `database/`, `models/`, `controllers/`, `routes/`, `middlewares/`, mantendo rotas, status e JSON.
+Monolítica: 3 arquivos (`app.js`, `AppManager.js`, `utils.js`); `AppManager.js` mistura banco, seed, rotas, SQL e regras. Não há camadas de config, models, controllers, middlewares ou erro central. Na Fase 3 será criada estrutura MVC (config, database, models, controllers, routes, middlewares), com autenticação JWT-like mínima, hash scrypt e transações.
 
 ================================
 Total: 18 findings

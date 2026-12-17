@@ -1,158 +1,95 @@
 import logging
 
-from config.constants import (
-    DEFAULT_PRIORITY,
-    DEFAULT_STATUS,
-    STATUS_CANCELLED,
-    STATUS_DONE,
-    STATUS_IN_PROGRESS,
-    STATUS_PENDING,
-)
-from controllers import validators
-from errors import NotFoundError, ValidationError
-from models import Category, Task, User
-from utils.metrics import completion_rate
+from config.constants import TASK_STATUS_DONE, TASK_STATUSES
+from controllers.validators import parse_query_int, validate_task_payload
+from errors import ForbiddenError, NotFoundError
+from models.category import Category
+from models.task import Task
+from models.user import User
+from services.permissions import is_admin
+from utils.calculations import calculate_percentage
 
 logger = logging.getLogger(__name__)
 
 TASK_NOT_FOUND = 'Task não encontrada'
+USER_NOT_FOUND = 'Usuário não encontrado'
+CATEGORY_NOT_FOUND = 'Categoria não encontrada'
 
 
-def _find_task(task_id):
-    task = Task.get(task_id)
-    if not task:
-        raise NotFoundError(TASK_NOT_FOUND)
-    return task
+class TaskController:
+    def __init__(self, notification_service):
+        self._notification_service = notification_service
 
+    @staticmethod
+    def _get_or_404(task_id):
+        task = Task.get(task_id)
+        if not task:
+            raise NotFoundError(TASK_NOT_FOUND)
+        return task
 
-def _ensure_user_exists(user_id):
-    if user_id and not User.get(user_id):
-        raise NotFoundError('Usuário não encontrado')
+    @staticmethod
+    def _ensure_references_exist(fields):
+        if fields.get('user_id') and not User.get(fields['user_id']):
+            raise NotFoundError(USER_NOT_FOUND)
+        if fields.get('category_id') and not Category.get(fields['category_id']):
+            raise NotFoundError(CATEGORY_NOT_FOUND)
 
+    def _notify_assignment(self, task):
+        user = User.get(task.user_id) if task.user_id else None
+        if user:
+            self._notification_service.notify_task_assigned(user, task)
 
-def _ensure_category_exists(category_id):
-    if category_id and not Category.get(category_id):
-        raise NotFoundError('Categoria não encontrada')
+    def list_all(self):
+        return [task.to_listing_dict() for task in Task.list_with_relations()]
 
+    def get(self, task_id):
+        return self._get_or_404(task_id).to_dict(with_overdue=True)
 
-def _parse_int_filter(value, error_message):
-    if not value:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        raise ValidationError(error_message)
+    def create(self, data):
+        fields = validate_task_payload(data, partial=False)
+        self._ensure_references_exist(fields)
+        task = Task.create(**fields)
+        logger.info('Task criada: %s - %s', task.id, task.title)
+        self._notify_assignment(task)
+        return task.to_dict()
 
+    def update(self, task_id, data):
+        task = self._get_or_404(task_id)
+        fields = validate_task_payload(data, partial=True)
+        self._ensure_references_exist(fields)
+        previous_user_id = task.user_id
+        task.update(fields)
+        logger.info('Task atualizada: %s', task.id)
+        if task.user_id and task.user_id != previous_user_id:
+            self._notify_assignment(task)
+        return task.to_dict()
 
-def list_tasks():
-    result = []
-    for task in Task.list_with_relations():
-        data = task.to_dict(with_overdue=True)
-        data['user_name'] = task.user.name if task.user else None
-        data['category_name'] = task.category.name if task.category else None
-        result.append(data)
-    return result
+    def delete(self, task_id, current_user):
+        task = self._get_or_404(task_id)
+        if not is_admin(current_user) and task.user_id != current_user['user_id']:
+            raise ForbiddenError('Acesso negado')
+        task.delete()
+        logger.info('Task deletada: %s', task_id)
+        return {'message': 'Task deletada com sucesso'}
 
-
-def get_task(task_id):
-    return _find_task(task_id).to_dict(with_overdue=True)
-
-
-def create_task(data):
-    validators.require_body(data)
-
-    title = data.get('title')
-    if not title:
-        raise ValidationError('Título é obrigatório')
-    validators.validate_title(title)
-
-    status = validators.validate_status(data.get('status', DEFAULT_STATUS))
-    priority = validators.validate_priority(data.get('priority', DEFAULT_PRIORITY))
-    user_id = data.get('user_id')
-    category_id = data.get('category_id')
-    _ensure_user_exists(user_id)
-    _ensure_category_exists(category_id)
-
-    fields = {
-        'title': title,
-        'description': data.get('description', ''),
-        'status': status,
-        'priority': priority,
-        'user_id': user_id,
-        'category_id': category_id,
-    }
-    if data.get('due_date'):
-        fields['due_date'] = validators.parse_due_date(
-            data['due_date'], 'Formato de data inválido. Use YYYY-MM-DD')
-    if data.get('tags'):
-        fields['tags'] = validators.normalize_tags(data['tags'])
-
-    task = Task.create(**fields)
-    logger.info('Task criada: %s - %s', task.id, task.title)
-    return task.to_dict()
-
-
-def update_task(task_id, data):
-    task = _find_task(task_id)
-    validators.require_body(data)
-
-    changes = {}
-    if 'title' in data:
-        changes['title'] = validators.validate_title(data['title'])
-    if 'description' in data:
-        changes['description'] = data['description']
-    if 'status' in data:
-        changes['status'] = validators.validate_status(data['status'])
-    if 'priority' in data:
-        changes['priority'] = validators.validate_priority(data['priority'])
-    if 'user_id' in data:
-        _ensure_user_exists(data['user_id'])
-        changes['user_id'] = data['user_id']
-    if 'category_id' in data:
-        _ensure_category_exists(data['category_id'])
-        changes['category_id'] = data['category_id']
-    if 'due_date' in data:
-        due_date = data['due_date']
-        changes['due_date'] = (
-            validators.parse_due_date(due_date, 'Formato de data inválido') if due_date else None
+    def search(self, args):
+        priority = args.get('priority', '')
+        user_id = args.get('user_id', '')
+        tasks = Task.search(
+            text=args.get('q', ''),
+            status=args.get('status', ''),
+            priority=parse_query_int(priority, 'Prioridade inválida') if priority else None,
+            user_id=parse_query_int(user_id, 'user_id inválido') if user_id else None,
         )
-    if 'tags' in data:
-        changes['tags'] = validators.normalize_tags(data['tags'])
+        return [task.to_dict() for task in tasks]
 
-    task.update(**changes)
-    logger.info('Task atualizada: %s', task.id)
-    return task.to_dict()
-
-
-def delete_task(task_id):
-    task = _find_task(task_id)
-    task.delete()
-    logger.info('Task deletada: %s', task_id)
-    return {'message': 'Task deletada com sucesso'}
-
-
-def search_tasks(args):
-    priority = _parse_int_filter(args.get('priority', ''), 'Prioridade inválida')
-    user_id = _parse_int_filter(args.get('user_id', ''), 'user_id inválido')
-    tasks = Task.search(
-        text=args.get('q', ''),
-        status=args.get('status', ''),
-        priority=priority,
-        user_id=user_id,
-    )
-    return [task.to_dict() for task in tasks]
-
-
-def task_stats():
-    total = Task.count()
-    by_status = Task.count_by_status()
-    done = by_status.get(STATUS_DONE, 0)
-    return {
-        'total': total,
-        'pending': by_status.get(STATUS_PENDING, 0),
-        'in_progress': by_status.get(STATUS_IN_PROGRESS, 0),
-        'done': done,
-        'cancelled': by_status.get(STATUS_CANCELLED, 0),
-        'overdue': Task.count_overdue(),
-        'completion_rate': completion_rate(done, total),
-    }
+    def stats(self):
+        total = Task.count_all()
+        by_status = Task.count_grouped_by(Task.status)
+        done = by_status.get(TASK_STATUS_DONE, 0)
+        stats = {'total': total}
+        for status in TASK_STATUSES:
+            stats[status] = by_status.get(status, 0)
+        stats['overdue'] = len(Task.list_overdue())
+        stats['completion_rate'] = calculate_percentage(done, total)
+        return stats

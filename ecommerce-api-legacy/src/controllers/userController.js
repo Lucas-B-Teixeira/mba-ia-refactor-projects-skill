@@ -1,23 +1,25 @@
 const { NotFoundError } = require('../errors');
+const { parseUserId } = require('../utils/validators');
 
 class UserController {
-    constructor({ db, userModel, enrollmentModel, paymentModel }) {
-        this.db = db;
-        this.userModel = userModel;
-        this.enrollmentModel = enrollmentModel;
-        this.paymentModel = paymentModel;
-    }
+  constructor({ userModel, enrollmentModel, paymentModel, runInTransaction }) {
+    this.userModel = userModel;
+    this.enrollmentModel = enrollmentModel;
+    this.paymentModel = paymentModel;
+    this.runInTransaction = runInTransaction;
+  }
 
-    async deleteUser(id) {
-        const removed = await this.db.withTransaction(async () => {
-            await this.paymentModel.deleteByUserId(id);
-            await this.enrollmentModel.deleteByUserId(id);
-            return this.userModel.deleteById(id);
-        });
-        if (removed === 0) throw new NotFoundError('Usuário não encontrado');
+  async remove(rawId) {
+    const id = parseUserId(rawId);
 
-        return 'Usuário deletado com sucesso.';
-    }
+    await this.runInTransaction(async () => {
+      await this.paymentModel.deleteByUserId(id);
+      await this.enrollmentModel.deleteByUserId(id);
+      const removed = await this.userModel.deleteById(id);
+      if (!removed) throw new NotFoundError('Usuário não encontrado');
+    });
+    return 'Usuário deletado, junto com suas matrículas e pagamentos.';
+  }
 }
 
 module.exports = UserController;

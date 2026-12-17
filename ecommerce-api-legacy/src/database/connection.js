@@ -1,46 +1,60 @@
-const sqlite3 = require('sqlite3').verbose();
+const sqlite3 = require('sqlite3');
 
-function openConnection(dbPath) {
-    const db = new sqlite3.Database(dbPath);
+class Database {
+  constructor(dbPath) {
+    this.raw = new sqlite3.Database(dbPath);
+    this.transactionQueue = Promise.resolve();
+  }
 
-    const run = (sql, params = []) => new Promise((resolve, reject) => {
-        db.run(sql, params, function (err) {
-            if (err) return reject(err);
-            resolve({ lastID: this.lastID, changes: this.changes });
-        });
+  run(sql, params = []) {
+    return new Promise((resolve, reject) => {
+      this.raw.run(sql, params, function onRun(err) {
+        if (err) return reject(err);
+        return resolve({ lastID: this.lastID, changes: this.changes });
+      });
     });
+  }
 
-    const get = (sql, params = []) => new Promise((resolve, reject) => {
-        db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
+  get(sql, params = []) {
+    return new Promise((resolve, reject) => {
+      this.raw.get(sql, params, (err, row) => (err ? reject(err) : resolve(row)));
     });
+  }
 
-    const all = (sql, params = []) => new Promise((resolve, reject) => {
-        db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
+  all(sql, params = []) {
+    return new Promise((resolve, reject) => {
+      this.raw.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows)));
     });
+  }
 
-    // A conexão é única; as transações são enfileiradas para não se misturarem.
-    let queue = Promise.resolve();
-    const withTransaction = (fn) => {
-        const result = queue.then(async () => {
-            await run('BEGIN');
-            try {
-                const value = await fn();
-                await run('COMMIT');
-                return value;
-            } catch (err) {
-                await run('ROLLBACK');
-                throw err;
-            }
-        });
-        queue = result.catch(() => {});
-        return result;
-    };
-
-    const close = () => new Promise((resolve, reject) => {
-        db.close((err) => (err ? reject(err) : resolve()));
+  exec(sql) {
+    return new Promise((resolve, reject) => {
+      this.raw.exec(sql, (err) => (err ? reject(err) : resolve()));
     });
+  }
 
-    return { run, get, all, withTransaction, close };
+  // Uma única conexão é compartilhada, então as transações são serializadas.
+  withTransaction(work) {
+    const result = this.transactionQueue.then(async () => {
+      await this.run('BEGIN');
+      try {
+        const value = await work();
+        await this.run('COMMIT');
+        return value;
+      } catch (err) {
+        await this.run('ROLLBACK');
+        throw err;
+      }
+    });
+    this.transactionQueue = result.catch(() => {});
+    return result;
+  }
+
+  close() {
+    return new Promise((resolve, reject) => {
+      this.raw.close((err) => (err ? reject(err) : resolve()));
+    });
+  }
 }
 
-module.exports = { openConnection };
+module.exports = { Database };

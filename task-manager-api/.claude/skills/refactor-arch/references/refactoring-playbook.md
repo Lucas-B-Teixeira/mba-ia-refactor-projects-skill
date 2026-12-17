@@ -355,12 +355,23 @@ def to_dict(self): return {..., 'password': self.password, ...}
 
 **Depois:**
 ```python
-# middlewares/admin_guard.py
-def require_admin(view):
+# middlewares/auth.py
+def require_auth(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        if not Settings.ADMIN_ENABLED or request.headers.get("X-Admin-Key") != Settings.ADMIN_API_KEY:
-            raise ForbiddenError("Acesso administrativo desabilitado ou chave inválida")
+        header = request.headers.get("Authorization", "")
+        if not header.startswith("Bearer "):
+            raise UnauthorizedError("Token ausente")
+        g.current_user = token_service.verify(header[7:])   # 401 se inválido ou expirado
+        return view(*args, **kwargs)
+    return wrapper
+
+def require_admin(view):
+    @require_auth
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if g.current_user["role"] != "admin":
+            raise ForbiddenError("Acesso restrito a administradores")
         return view(*args, **kwargs)
     return wrapper
 ```
@@ -371,7 +382,19 @@ def require_admin(view):
 - Logs: nunca registrar cartão, senha, token ou chave. Se precisar, máscara (`**** **** **** 4444`).
 - Debug e host vindos da config (PB-01), com default seguro.
 
-Para autenticação ausente (AP-10): aplique o guarda mínimo acima nas rotas administrativas e financeiras, **e também nas operações que escalam privilégio ou apagam dados de outros usuários**: alterar `role`/`tipo`/`active`, criar usuário com papel diferente do padrão e remover usuário. Essas operações passam a exigir a chave de admin (403 sem ela) e a mudança entra em "Behavior Changes" como correção de segurança. Operações comuns (um usuário editar o próprio nome, por exemplo) continuam abertas. Se o projeto tem login com token simulado, não invente um sistema completo: registre a recomendação (JWT/sessão) no relatório e deixe o ponto de extensão (middleware) pronto.
+### Autenticação real (AP-10)
+
+Implemente autenticação de verdade, sem inventar mais do que o necessário e sem trocar de framework:
+
+1. **Token assinado com expiração.** Dependência zero quando der: em Python/Flask use `itsdangerous` (já vem com o Flask) ou `hmac`; em Node use `crypto.createHmac`. O segredo vem da config (`SECRET_KEY`) e o prazo de `TOKEN_TTL_SECONDS`. O token carrega `user_id` e `role`.
+2. **Login.** Se o projeto já tem login, ele passa a devolver o token real **no mesmo campo** que devolvia o falso (`token`), sem mudar o resto do corpo. Se não tem, crie um mínimo (`POST /auth/login` ou `/api/auth/login`) com e-mail e senha já existentes na tabela de usuários, e liste a rota nova em "Behavior Changes".
+3. **Papel admin.** Use o campo de papel que já existe (`role`, `tipo`). Se não existe, defina o admin por `ADMIN_EMAIL` e `ADMIN_PASSWORD` do ambiente: o composition root garante esse usuário no boot, com a senha já em hash.
+4. **Middleware.** `require_auth` lê `Authorization: Bearer <token>`, valida assinatura e expiração e coloca o usuário no contexto da requisição (401 se faltar ou for inválido). `require_admin` roda depois e exige papel admin (403).
+5. **Política de rotas.** Públicas: login, cadastro, health, raiz e consultas de catálogo sem dado sensível, além do fluxo de entrada do negócio (por exemplo checkout que cria o aluno). Exigem login: todas as outras, e dados de um usuário só para ele mesmo ou para o admin. Exigem admin: relatórios financeiros e gerenciais, remover usuário, mudar `role`/`tipo`/`active`, criar usuário com papel diferente do padrão, rotas `/admin/...` e qualquer operação destrutiva.
+6. **Troca do guarda antigo.** O `X-Admin-Key` do exemplo acima vira o `require_admin` por token. Remova `ADMIN_API_KEY` do código e do `.env.example`. Rotas destrutivas como `reset-db` continuam desligadas por padrão (`ADMIN_ENABLED`) além de exigirem admin.
+7. **Documentação.** README e arquivos `.http` mostram como obter o token e como chamar rotas protegidas. A mudança vai inteira para "Behavior Changes" como correção de segurança.
+
+Estrutura mínima: `services/token_service` (gerar e validar), `middlewares/auth` (`require_auth`, `require_admin`). Os controllers não conhecem o formato do token.
 
 ---
 

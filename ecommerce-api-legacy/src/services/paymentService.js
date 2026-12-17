@@ -1,14 +1,22 @@
 const { PAYMENT_STATUS, APPROVED_CARD_PREFIX } = require('../config/constants');
 
-// Gateway de pagamento simulado: aprova cartões que começam com o prefixo configurado.
-class PaymentService {
-    charge(cardNumber) {
-        return cardNumber.startsWith(APPROVED_CARD_PREFIX) ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.DENIED;
-    }
+const VISIBLE_CARD_DIGITS = 4;
 
-    maskCard(cardNumber) {
-        return `**** **** **** ${cardNumber.slice(-4)}`;
-    }
+class PaymentService {
+  constructor({ gatewayKey, logger }) {
+    this.gatewayKey = gatewayKey;
+    this.logger = logger;
+    if (!gatewayKey) this.logger.warn('PAYMENT_GATEWAY_KEY não definida: usando gateway simulado.');
+  }
+
+  maskCard(cardNumber) {
+    return `**** ${cardNumber.slice(-VISIBLE_CARD_DIGITS)}`;
+  }
+
+  charge(cardNumber) {
+    this.logger.info(`Processando cartão ${this.maskCard(cardNumber)}`);
+    return cardNumber.startsWith(APPROVED_CARD_PREFIX) ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.DENIED;
+  }
 }
 
 module.exports = PaymentService;

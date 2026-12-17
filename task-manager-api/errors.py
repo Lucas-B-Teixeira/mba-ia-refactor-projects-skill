@@ -1,3 +1,6 @@
+"""Exceções de domínio, traduzidas em respostas HTTP pelo middleware de erro."""
+
+
 class AppError(Exception):
     status_code = 500
 
@@ -13,6 +16,10 @@ class ValidationError(AppError):
     status_code = 400
 
 
+class UnauthorizedError(AppError):
+    status_code = 401
+
+
 class ForbiddenError(AppError):
     status_code = 403
 
@@ -23,10 +30,6 @@ class NotFoundError(AppError):
 
 class ConflictError(AppError):
     status_code = 409
-
-
-class UnauthorizedError(AppError):
-    status_code = 401
 
 
 class DatabaseError(AppError):

@@ -1,82 +1,75 @@
 # task-manager-api
 
-API de Task Manager em Python/Flask usada como entrada do desafio `refactor-arch`. O código segue o padrão MVC: rotas finas, controllers com o fluxo e as regras, models com o acesso a dados, configuração lida do ambiente e tratamento de erro centralizado.
+API de Task Manager em Python/Flask (tasks, usuários, categorias e relatórios), organizada em MVC.
+
+## Estrutura
+
+```
+app.py                  # entry point: create_app() monta tudo (composition root) e sobe o servidor
+config/
+  settings.py           # configuração lida de variáveis de ambiente (.env)
+  constants.py          # status, faixas, limites e papéis
+errors.py               # exceções de domínio (ValidationError, NotFoundError, ...)
+database.py             # instância do SQLAlchemy e commit com rollback
+models/                 # Task, User, Category: dados, consultas e regras da entidade
+controllers/            # fluxo dos casos de uso, validação (validators.py)
+routes/                 # só mapeia URL -> controller (um blueprint por recurso)
+middlewares/            # auth.py (require_auth / require_admin), error_handler.py
+services/               # token_service, notification_service (e-mail), permissions
+utils/                  # dates.py (utcnow), calculations.py
+seed.py                 # dados de exemplo
+```
+
+Dependência entre camadas: routes -> controllers -> models -> config/db.
 
 ## Como rodar
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env      # ajuste os valores, se necessário
-python seed.py
+cp .env.example .env            # ajuste os valores
+SEED_PASSWORD=<senha> python seed.py   # popula o banco (senha dos 3 usuários de exemplo)
 python app.py
 ```
 
-A aplicação sobe em `http://127.0.0.1:5000` (configurável por `HOST` e `PORT`). O `seed.py` popula o banco SQLite (`instance/tasks.db`) com usuários, categorias e tasks de exemplo. **Rode-o antes do primeiro boot**, caso contrário os endpoints vão retornar listas vazias.
+A aplicação sobe em `http://127.0.0.1:5000` (host, porta e debug vêm do `.env`).
+O banco SQLite fica em `instance/tasks.db`. **Rode o seed antes do primeiro boot**, senão os endpoints retornam listas vazias.
 
-Usuários do seed (senha → papel): `joao@email.com` / `1234` (admin), `maria@email.com` / `abcd` (user), `pedro@email.com` / `pass` (manager).
+### Variáveis de ambiente
 
-## Variáveis de ambiente
-
-| Variável | Padrão | Descrição |
+| Variável | Para que serve | Padrão |
 |---|---|---|
-| `SECRET_KEY` | aleatória a cada boot | Chave do Flask |
-| `DATABASE_URI` | `sqlite:///tasks.db` | Banco de dados |
-| `DEBUG` | `false` | Modo debug do Flask |
-| `HOST` / `PORT` | `127.0.0.1` / `5000` | Endereço do servidor |
-| `ADMIN_API_KEY` | vazio (desabilitado) | Chave exigida no header `X-Admin-Key` para operações administrativas |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Gmail / 587 / vazio | Integração de e-mail (`NotificationService`) |
+| `SECRET_KEY` | assina os tokens de login (se vazia, gera uma chave aleatória a cada boot) | aleatória |
+| `TOKEN_TTL_SECONDS` | validade do token | 3600 |
+| `DATABASE_URL` | URL do banco | `sqlite:///tasks.db` |
+| `HOST` / `PORT` / `DEBUG` / `LOG_LEVEL` | servidor | `127.0.0.1` / `5000` / `false` / `INFO` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | e-mail de task atribuída (opcional) | vazio: só registra no log |
+| `SEED_PASSWORD` | usado só pelo `seed.py` | obrigatório no seed |
 
-## Operações administrativas
+## Autenticação
 
-Com `ADMIN_API_KEY` definida, envie `X-Admin-Key: <chave>` nas operações abaixo. Sem a chave (ou com `ADMIN_API_KEY` vazia) a API responde `403`.
+1. `POST /login` com `{"email": "...", "password": "..."}` devolve `{"message", "user", "token"}`.
+2. Envie o token nas demais rotas: `Authorization: Bearer <token>`.
 
-- `DELETE /users/<id>`
-- `POST /users` com `role` diferente de `user`
-- `PUT /users/<id>` com `role` ou `active` no corpo
+```bash
+TOKEN=$(curl -s -X POST localhost:5000/login -H 'Content-Type: application/json' \
+  -d '{"email":"joao@email.com","password":"<SEED_PASSWORD>"}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+curl -H "Authorization: Bearer $TOKEN" localhost:5000/tasks
+```
+
+Sem token (ou token inválido/expirado) as rotas protegidas respondem `401`; sem permissão, `403`.
+
+| Acesso | Rotas |
+|---|---|
+| Públicas | `GET /`, `GET /health`, `POST /login`, `POST /users` (cadastro com papel `user`) |
+| Login | `/tasks*` (excluir task: dono ou admin), `GET /categories`, dados do próprio usuário (`GET/PUT /users/<id>`, `GET /users/<id>/tasks`, `GET /reports/user/<id>`) |
+| Admin | `GET /users`, `DELETE /users/<id>`, criar/editar/remover categorias, `GET /reports/summary`, criar usuário com papel diferente de `user`, alterar `role`/`active` |
 
 ## Endpoints
 
-| Método | Rota |
-|---|---|
-| GET | `/`, `/health` |
-| GET / POST | `/tasks` |
-| GET / PUT / DELETE | `/tasks/<id>` |
-| GET | `/tasks/search?q=&status=&priority=&user_id=`, `/tasks/stats` |
-| GET / POST | `/users` |
-| GET / PUT / DELETE | `/users/<id>` |
-| GET | `/users/<id>/tasks` |
-| POST | `/login` |
-| GET / POST | `/categories` |
-| PUT / DELETE | `/categories/<id>` |
-| GET | `/reports/summary`, `/reports/user/<id>` |
+`GET /`, `GET /health`, `POST /login`
+`GET|POST /tasks`, `GET|PUT|DELETE /tasks/<id>`, `GET /tasks/search`, `GET /tasks/stats`
+`GET|POST /users`, `GET|PUT|DELETE /users/<id>`, `GET /users/<id>/tasks`
+`GET|POST /categories`, `PUT|DELETE /categories/<id>`
+`GET /reports/summary`, `GET /reports/user/<id>`
 
-As respostas de usuário não incluem mais o campo `password`.
-
-## Estrutura
-
-```
-task-manager-api/
-├── app.py                  # create_app() (composition root) e boot do servidor
-├── database.py             # extensão SQLAlchemy, create_all e commit com tratamento de erro
-├── errors.py               # exceções de domínio (AppError e filhas)
-├── seed.py                 # dados iniciais
-├── config/
-│   ├── settings.py         # configuração lida do ambiente
-│   └── constants.py        # status, faixas, limites e papéis
-├── models/                 # Task, User, Category: dados, consultas e regras da entidade
-├── controllers/            # fluxo dos casos de uso e validação
-│   └── validators.py
-├── routes/                 # Blueprints: só mapeiam URL para controller
-├── middlewares/
-│   ├── error_handler.py    # tradução central de erros para JSON
-│   └── admin_guard.py      # guarda das operações administrativas
-├── services/
-│   └── notification_service.py   # integração de e-mail, configurada por injeção
-├── utils/
-│   ├── clock.py            # utcnow() sem tzinfo
-│   └── metrics.py          # taxa de conclusão
-├── .env.example
-└── requirements.txt
-```
-
-Dependência entre camadas: `routes -> controllers -> models -> config/database`.
+Erros seguem o formato `{"error": "mensagem"}`.

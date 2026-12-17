@@ -1,25 +1,23 @@
 import logging
-import sqlite3
 
-from config.constants import VERSAO_API
-from errors import ForbiddenError
+from config.constants import APP_VERSION
+from errors import ForbiddenError, GoneError
 
 logger = logging.getLogger(__name__)
 
 
 class SistemaController:
-    """Index, health check e operações administrativas."""
-
-    def __init__(self, produto_model, usuario_model, pedido_model, reset_db):
-        self.produto_model = produto_model
-        self.usuario_model = usuario_model
-        self.pedido_model = pedido_model
-        self.reset_db = reset_db
+    def __init__(self, produto_model, usuario_model, pedido_model, transaction, admin_enabled):
+        self._produtos = produto_model
+        self._usuarios = usuario_model
+        self._pedidos = pedido_model
+        self._transaction = transaction
+        self._admin_enabled = admin_enabled
 
     def index(self):
         return {
             "mensagem": "Bem-vindo à API da Loja",
-            "versao": VERSAO_API,
+            "versao": APP_VERSION,
             "endpoints": {
                 "produtos": "/produtos",
                 "usuarios": "/usuarios",
@@ -33,25 +31,24 @@ class SistemaController:
     def health(self):
         try:
             contagens = {
-                "produtos": self.produto_model.contar(),
-                "usuarios": self.usuario_model.contar(),
-                "pedidos": self.pedido_model.contar(),
+                "produtos": self._produtos.contar(),
+                "usuarios": self._usuarios.contar(),
+                "pedidos": self._pedidos.contar(),
             }
-        except sqlite3.Error:
+        except Exception:
             logger.exception("Health check falhou")
             return {"status": "erro", "detalhes": "Banco de dados indisponível"}, 500
-        return {
-            "status": "ok",
-            "database": "connected",
-            "counts": contagens,
-            "versao": VERSAO_API,
-        }, 200
+        return {"status": "ok", "database": "connected", "counts": contagens, "versao": APP_VERSION}, 200
 
     def resetar_banco(self):
-        self.reset_db()
-        logger.warning("Banco de dados resetado via endpoint administrativo")
+        if not self._admin_enabled:
+            raise ForbiddenError("Endpoint administrativo desabilitado")
+        with self._transaction():
+            self._pedidos.apagar_todos()
+            self._produtos.apagar_todos()
+            self._usuarios.apagar_todos()
+        logger.warning("Banco de dados resetado")
         return {"mensagem": "Banco de dados resetado", "sucesso": True}, 200
 
     def executar_query(self):
-        # A execução de SQL arbitrário recebido do cliente foi removida por segurança.
-        raise ForbiddenError("Execução de SQL arbitrário desabilitada")
+        raise GoneError("Execução de SQL arbitrário foi removida")

@@ -1,27 +1,43 @@
-from config.constants import STATUS_PEDIDO
-from controllers.validators import exigir_corpo, inteiro
-from errors import NotFoundError, ValidationError
+import logging
+
+from config.constants import STATUS_APROVADO, STATUS_CANCELADO, STATUS_PEDIDO, TIPO_ADMIN
+from controllers import validators
+from errors import ForbiddenError, NotFoundError, ValidationError
+
+logger = logging.getLogger(__name__)
 
 
 class PedidoController:
-    def __init__(self, pedido_model, produto_model, notification_service):
-        self.pedido_model = pedido_model
-        self.produto_model = produto_model
-        self.notification_service = notification_service
+    def __init__(self, pedido_model, produto_model, usuario_model, notificacoes, transaction):
+        self._pedidos = pedido_model
+        self._produtos = produto_model
+        self._usuarios = usuario_model
+        self._notificacoes = notificacoes
+        self._transaction = transaction
 
-    def criar(self, dados):
-        exigir_corpo(dados)
+    def criar(self, dados, usuario_atual):
+        validators.exigir_objeto(dados)
         usuario_id = dados.get("usuario_id")
-        itens = dados.get("itens", [])
         if not usuario_id:
             raise ValidationError("Usuario ID é obrigatório")
-        if not itens or not isinstance(itens, list):
+        itens = dados.get("itens", [])
+        if not itens:
             raise ValidationError("Pedido deve ter pelo menos 1 item")
+        if not validators.inteiro_positivo(usuario_id):
+            raise ValidationError("Usuario ID inválido")
+        validators.validar_itens_pedido(itens)
+        if usuario_atual["tipo"] != TIPO_ADMIN and usuario_atual["id"] != usuario_id:
+            raise ForbiddenError("Acesso negado")
+        if not self._usuarios.buscar_por_id(usuario_id):
+            raise NotFoundError("Usuário não encontrado")
 
-        usuario_id = inteiro(usuario_id, "Usuario ID inválido")
-        itens = [self._normalizar_item(item) for item in itens]
-        produtos = self.produto_model.buscar_por_ids(item["produto_id"] for item in itens)
+        with self._transaction():
+            resultado = self._gravar_pedido(usuario_id, itens)
+        self._notificacoes.pedido_criado(resultado["pedido_id"], usuario_id)
+        return {"dados": resultado, "sucesso": True, "mensagem": "Pedido criado com sucesso"}, 201
 
+    def _gravar_pedido(self, usuario_id, itens):
+        produtos = self._produtos.buscar_por_ids(item["produto_id"] for item in itens)
         total = 0
         for item in itens:
             produto = produtos.get(item["produto_id"])
@@ -29,38 +45,47 @@ class PedidoController:
                 raise ValidationError("Produto " + str(item["produto_id"]) + " não encontrado", include_success=True)
             if produto["estoque"] < item["quantidade"]:
                 raise ValidationError("Estoque insuficiente para " + produto["nome"], include_success=True)
-            total = total + (produto["preco"] * item["quantidade"])
+            total = total + produto["preco"] * item["quantidade"]
 
-        pedido_id = self.pedido_model.criar(usuario_id, itens, produtos, total)
-        self.notification_service.pedido_criado(pedido_id, usuario_id)
-        resultado = {"pedido_id": pedido_id, "total": total}
-        return {"dados": resultado, "sucesso": True, "mensagem": "Pedido criado com sucesso"}, 201
-
-    @staticmethod
-    def _normalizar_item(item):
-        if not isinstance(item, dict) or "produto_id" not in item or "quantidade" not in item:
-            raise ValidationError("Cada item deve ter produto_id e quantidade")
-        quantidade = inteiro(item["quantidade"], "Quantidade inválida")
-        if quantidade <= 0:
-            raise ValidationError("Quantidade deve ser maior que zero")
-        return {
-            "produto_id": inteiro(item["produto_id"], "Produto ID inválido"),
-            "quantidade": quantidade,
-        }
+        pedido_id = self._pedidos.criar(usuario_id, total)
+        for item in itens:
+            produto = produtos[item["produto_id"]]
+            if not self._produtos.baixar_estoque(produto["id"], item["quantidade"]):
+                raise ValidationError("Estoque insuficiente para " + produto["nome"], include_success=True)
+            self._pedidos.adicionar_item(pedido_id, produto["id"], item["quantidade"], produto["preco"])
+        return {"pedido_id": pedido_id, "total": total}
 
     def listar_todos(self):
-        return {"dados": self.pedido_model.listar_todos(), "sucesso": True}, 200
+        return {"dados": self._pedidos.listar(), "sucesso": True}, 200
 
     def listar_por_usuario(self, usuario_id):
-        return {"dados": self.pedido_model.listar_por_usuario(usuario_id), "sucesso": True}, 200
+        return {"dados": self._pedidos.listar(usuario_id), "sucesso": True}, 200
 
     def atualizar_status(self, pedido_id, dados):
-        novo_status = dados.get("status", "") if isinstance(dados, dict) else ""
+        validators.exigir_objeto(dados)
+        novo_status = dados.get("status", "")
         if novo_status not in STATUS_PEDIDO:
             raise ValidationError("Status inválido")
-        if not self.pedido_model.existe(pedido_id):
+        status_atual = self._pedidos.buscar_status(pedido_id)
+        if status_atual is None:
             raise NotFoundError("Pedido não encontrado")
 
-        self.pedido_model.atualizar_status(pedido_id, novo_status)
-        self.notification_service.status_pedido_alterado(pedido_id, novo_status)
+        with self._transaction():
+            self._ajustar_estoque(pedido_id, status_atual, novo_status)
+            self._pedidos.atualizar_status(pedido_id, novo_status)
+
+        if novo_status == STATUS_APROVADO:
+            self._notificacoes.pedido_aprovado(pedido_id)
+        if novo_status == STATUS_CANCELADO:
+            self._notificacoes.pedido_cancelado(pedido_id)
         return {"sucesso": True, "mensagem": "Status atualizado"}, 200
+
+    def _ajustar_estoque(self, pedido_id, status_atual, novo_status):
+        """Cancelar devolve o estoque reservado; reativar um cancelado reserva de novo."""
+        if (status_atual == STATUS_CANCELADO) == (novo_status == STATUS_CANCELADO):
+            return
+        for produto_id, quantidade in self._pedidos.itens_com_produto(pedido_id):
+            if novo_status == STATUS_CANCELADO:
+                self._produtos.devolver_estoque(produto_id, quantidade)
+            elif not self._produtos.baixar_estoque(produto_id, quantidade):
+                raise ValidationError("Estoque insuficiente para reativar o pedido")

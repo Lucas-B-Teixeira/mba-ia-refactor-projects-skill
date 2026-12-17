@@ -1,6 +1,6 @@
 # code-smells-project
 
-API de E-commerce em Python/Flask (produtos, usuários, pedidos e relatório de vendas), refatorada para MVC.
+API de E-commerce em Python/Flask (produtos, usuários, pedidos e relatório de vendas), organizada em MVC.
 
 ## Como rodar
 
@@ -9,38 +9,56 @@ pip install -r requirements.txt
 python app.py
 ```
 
-A aplicação sobe em `http://127.0.0.1:5000`. O banco SQLite (`loja.db`) é criado no primeiro boot, com produtos e usuários de exemplo (senhas gravadas com hash).
+A aplicação sobe em `http://127.0.0.1:5000`. O banco SQLite (`loja.db`) é criado automaticamente no primeiro boot, já com produtos e usuários de exemplo.
 
 ## Configuração (variáveis de ambiente)
 
-Veja `.env.example`.
+Veja `.env.example`. Principais variáveis:
 
 | Variável | Padrão | Uso |
 |---|---|---|
-| `SECRET_KEY` | aleatória a cada boot | Chave do Flask |
-| `DEBUG` | `false` | Modo debug |
-| `HOST` / `PORT` | `127.0.0.1` / `5000` | Endereço do servidor |
-| `DB_PATH` | `loja.db` | Arquivo SQLite |
-| `ADMIN_API_KEY` | vazia (desabilitado) | Chave do header `X-Admin-Key` |
-
-Rotas `/admin/reset-db`, `/admin/query` e `/relatorios/vendas` exigem o header `X-Admin-Key: <ADMIN_API_KEY>`. Sem a variável definida elas respondem 403. `/admin/query` não executa mais SQL arbitrário e sempre responde 403.
+| `SECRET_KEY` | aleatória a cada boot | assina os tokens de login |
+| `DEBUG` | `false` | modo debug do Flask |
+| `HOST` / `PORT` | `127.0.0.1` / `5000` | endereço do servidor |
+| `DB_PATH` | `loja.db` | arquivo SQLite |
+| `TOKEN_TTL_SECONDS` | `3600` | validade do token |
+| `ADMIN_ENABLED` | `false` | habilita `POST /admin/reset-db` |
 
 ## Estrutura
 
 ```
-app.py               # create_app(): composition root e entry point
-config/              # settings.py (ambiente) e constants.py (regras de negócio)
-errors.py            # exceções de domínio (AppError e filhas)
-database.py          # conexão por requisição, schema, seed
-models/              # acesso a dados (queries parametrizadas, transações)
-controllers/         # fluxo, validação e regras de negócio
-routes/              # Blueprints: só mapeiam URL para controller
-middlewares/         # error_handler.py e admin_guard.py
-services/            # notification_service.py
+app.py                 # composition root (create_app) e boot do servidor
+config/                # settings.py (ambiente) e constants.py (regras de negócio)
+errors.py              # exceções de domínio
+database.py            # conexão por requisição, transação e schema
+seed.py                # dados de exemplo
+models/                # acesso a dados (queries parametrizadas), um por entidade
+controllers/           # fluxo, validação e regras de negócio
+views/                 # Blueprints: só mapeiam URL para controller
+middlewares/           # auth.py (token e papéis) e error_handler.py
+services/              # token_service e notification_service
 ```
 
-Dependência: routes -> controllers -> models -> database/config.
+Dependência: `views -> controllers -> models -> database/config`.
 
-## Endpoints
+## Autenticação
 
-`GET /`, `GET /health`, `GET|POST /produtos`, `GET /produtos/busca`, `GET|PUT|DELETE /produtos/<id>`, `GET|POST /usuarios`, `GET /usuarios/<id>`, `POST /login`, `GET|POST /pedidos`, `GET /pedidos/usuario/<id>`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /admin/reset-db`, `POST /admin/query`.
+1. `POST /login` com `{"email", "senha"}` devolve o usuário e um `token` em `dados.token`.
+2. Envie `Authorization: Bearer <token>` nas rotas protegidas.
+
+```bash
+curl -s -X POST http://127.0.0.1:5000/login -H "Content-Type: application/json" \
+  -d '{"email": "admin@loja.com", "senha": "admin123"}'
+curl -s http://127.0.0.1:5000/usuarios -H "Authorization: Bearer <token>"
+```
+
+Usuários de exemplo (seed): `admin@loja.com` / `admin123` (admin), `joao@email.com` / `123456` e `maria@email.com` / `senha123` (clientes).
+
+| Acesso | Rotas |
+|---|---|
+| Públicas | `GET /`, `GET /health`, `POST /login`, `POST /usuarios`, `GET /produtos`, `GET /produtos/busca`, `GET /produtos/<id>` |
+| Logado | `POST /pedidos` (cliente só para si mesmo) |
+| Próprio usuário ou admin | `GET /usuarios/<id>`, `GET /pedidos/usuario/<id>` |
+| Admin | `GET /usuarios`, `POST/PUT/DELETE /produtos`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /admin/reset-db` (exige `ADMIN_ENABLED=true`), `POST /admin/query` (removida, responde 410) |
+
+Sem token a resposta é 401; com token sem permissão, 403.

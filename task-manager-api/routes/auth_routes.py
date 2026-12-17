@@ -1,0 +1,11 @@
+from flask import Blueprint, jsonify, request
+
+
+def create_auth_blueprint(auth_controller):
+    auth_bp = Blueprint('auth', __name__)
+
+    @auth_bp.route('/login', methods=['POST'])
+    def login():
+        return jsonify(auth_controller.login(request.get_json(silent=True))), 200
+
+    return auth_bp

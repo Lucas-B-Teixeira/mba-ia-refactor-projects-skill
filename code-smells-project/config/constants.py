@@ -1,18 +1,22 @@
-VERSAO_API = "1.0.0"
+"""Constantes de negócio da loja."""
+APP_VERSION = "1.0.0"
 
-CATEGORIAS_VALIDAS = ["informatica", "moveis", "vestuario", "geral", "eletronicos", "livros"]
 CATEGORIA_PADRAO = "geral"
-
+CATEGORIAS_VALIDAS = ("informatica", "moveis", "vestuario", "geral", "eletronicos", "livros")
 NOME_PRODUTO_MIN = 2
 NOME_PRODUTO_MAX = 200
 
+TIPO_CLIENTE = "cliente"
+TIPO_ADMIN = "admin"
+
 STATUS_PENDENTE = "pendente"
 STATUS_APROVADO = "aprovado"
+STATUS_ENVIADO = "enviado"
+STATUS_ENTREGUE = "entregue"
 STATUS_CANCELADO = "cancelado"
-STATUS_PEDIDO = [STATUS_PENDENTE, STATUS_APROVADO, "enviado", "entregue", STATUS_CANCELADO]
-STATUS_PEDIDO_INICIAL = STATUS_PENDENTE
-
-TIPO_USUARIO_PADRAO = "cliente"
+STATUS_PEDIDO = (STATUS_PENDENTE, STATUS_APROVADO, STATUS_ENVIADO, STATUS_ENTREGUE, STATUS_CANCELADO)
 
 # (faturamento acima de, percentual de desconto), da maior faixa para a menor
-DESCONTO_POR_FAIXA = [(10000, 0.10), (5000, 0.05), (1000, 0.02)]
+DESCONTO_POR_FAIXA = ((10000, 0.10), (5000, 0.05), (1000, 0.02))
+
+PRODUTO_DESCONHECIDO = "Desconhecido"

@@ -120,10 +120,13 @@ Trabalhe nesta ordem, que reduz o risco de quebrar o app no meio do caminho:
 8. APIs deprecated e limpeza (constantes, nomes, código morto)
 9. Entry point claro que só monta a aplicação (composition root)
 
-Para cada finding aprovado, aplique o padrão do playbook indicado nele. Se um finding não puder ser corrigido sem quebrar o contrato, deixe como está e registre o motivo.
+Para cada finding aprovado, aplique o padrão do playbook indicado nele. **O objetivo é corrigir todos.** Só deixe um finding em "Not Fixed" se corrigir for impossível sem quebrar o contrato de um jeito que não é correção de segurança ou de bug, e então explique o motivo. "O playbook não manda" ou "seria muito trabalho" não são motivos.
 
 Cuidados:
 
+- **Scripts auxiliares fazem parte do projeto** (seed, migração, CLI de carga de dados). Eles passam pelas mesmas regras: config lida do ambiente, constantes nomeadas, nomes claros, logging no lugar de `print`, models e camadas no lugar de SQL solto. Não são exceção e não vão para "Not Fixed".
+- **Código novo sem uso é código morto.** Se um service ou util existe e nada o chama, ligue-o ao fluxo onde ele deveria atuar (sem mudar o contrato) ou apague.
+- **Autenticação real quando o finding AP-10 existe.** Siga o PB-08: token assinado com expiração, middleware de autenticação e de papel admin, e política de rotas públicas e protegidas.
 - Dados existentes continuam válidos. Se mudar o formato de armazenamento (ex.: hash de senha), faça a aplicação continuar aceitando o formato antigo ou migre os dados de seed.
 - Crie um `.env.example` com as variáveis novas.
 - Atualize o README do projeto e qualquer arquivo de exemplo de requisições (`.http`, coleções) com a nova estrutura, as variáveis de ambiente e os headers novos, para a documentação bater com o código.
@@ -134,9 +137,9 @@ Cuidados:
 
 1. Instale as dependências em ambiente isolado se ainda não estiverem instaladas.
 2. Suba a aplicação refatorada pelo entry point. Ela precisa iniciar sem erro.
-3. Chame **todos** os endpoints do inventário com os mesmos dados do baseline e compare status e corpo. Diferenças só são aceitas nos casos da regra 6 e precisam estar listadas.
+3. Chame **todos** os endpoints do inventário com os mesmos dados do baseline e compare status e corpo. Nas rotas que passaram a exigir login, faça o login de verdade, use o token e compare com o baseline; sem token, a resposta tem que ser 401 ou 403. Diferenças só são aceitas nos casos da regra 6 e precisam estar listadas.
 4. Exercite os fluxos de erro principais (dado inválido, recurso inexistente) para provar que o tratamento centralizado funciona.
-5. Rode de novo todas as buscas do catálogo nos arquivos novos e conte o que sobrou, por ID. Tudo que sobrar precisa estar em "Not Fixed" com o motivo. Se sobrar CRITICAL ou HIGH que dava para corrigir sem quebrar o contrato, corrija agora.
+5. Rode de novo todas as buscas do catálogo em **todos** os arquivos do projeto, scripts auxiliares incluídos, e conte o que sobrou, por ID. O resultado esperado é zero. Se sobrou algo que dava para corrigir, corrija agora e repita a validação (passo 6). Só o que for impossível de corrigir fica em "Not Fixed", com o motivo. Uma ocorrência de transição documentada, como ler hash legado para trocar pelo hash novo no login (ver AP-04), não conta como sobra desde que esteja em "Behavior Changes".
 6. **Qualquer edição de código depois da validação completa (renomear, limpar, corrigir) exige repetir a validação completa dos passos 2 a 5.** Um teste rápido não substitui a comparação inteira com o baseline. Não declare ✓ para algo validado antes da última edição.
 7. Se algo falhar, corrija e repita a validação. Depois de 3 tentativas sem sucesso numa mesma falha, pare e reporte o que falta em vez de esconder.
 8. Encerre os processos que você iniciou e apague bancos e arquivos temporários de teste. Antes de subir a versão original e de novo antes de subir a refatorada, confirme que a porta está livre. No Windows, o executável do venv é um launcher que cria um processo filho: encerre o processo que escuta na porta **e** o pai dele, senão sobra um servidor antigo respondendo e você valida contra a versão errada. Depois de encerrar, confira de novo que a porta ficou livre.
